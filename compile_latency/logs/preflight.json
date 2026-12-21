@@ -1,0 +1,12 @@
+{
+  "timestamp_utc": "2026-12-21T17:45:44.005644+00:00",
+  "power_scheme": "Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (High performance)",
+  "agentlang_commit": "371974ff0b5548d4a8e905d13cfae3e849bf5b56",
+  "affinity_and_rattle_probe": [
+    "c1=[0]",
+    "c8=[0, 2, 4, 6, 8, 10, 12, 14]",
+    "rattle_sha256=f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+  ],
+  "command": "python3 <repo>/compile_latency/scripts/run_p1.py --sizes 1000,5000,20000,50000 --layouts single,multi --cores 1,8 --cpu-spec \"1:0;8:0,2,4,6,8,10,12,14\" --warmups 2 --reps 10 --seed 20261220 --include-watch --wait-lock <MEASUREMENT_LOCK> --label official --out-dir <official_20261221>/results",
+  "expected_rows": 2496
+}

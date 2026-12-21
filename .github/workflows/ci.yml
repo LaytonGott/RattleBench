@@ -38,3 +38,9 @@ jobs:
 
       - name: Verify leave-one-workload-out sensitivity report (read-only)
         run: python3 scripts/loo_sensitivity.py --check
+
+      - name: Verify P1 compile-latency study and unit tests (read-only)
+        run: |
+          python3 -m unittest discover -s compile_latency/scripts -p 'test_*.py' -v
+          python3 -O -m unittest discover -s compile_latency/scripts -p 'test_*.py' -v
+          python3 compile_latency/scripts/analyze_p1.py --check

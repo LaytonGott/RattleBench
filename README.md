@@ -98,6 +98,7 @@ Bracketed ranges are within-session workload-stratified paired bootstrap 95% CIs
 - [CONTRIBUTING.md](CONTRIBUTING.md): Fairness rules and submission requirements.
 - [SENSITIVITY.md](SENSITIVITY.md): Leave-one-workload-out geometric means for every core variant in all three sessions.
 - [validation/README.md](validation/README.md): Three-session replication, binary comparison, and FMA audit artifact ([`validation/fma_audit.json`](validation/fma_audit.json)).
+- [compile_latency/README.md](compile_latency/README.md): Separate P1 compile-latency and incremental-build study (Rust vs Rattle `--unproved`; results in [`compile_latency/ANALYSIS.md`](compile_latency/ANALYSIS.md)).
 - Raw data: [`results/raw/`](results/raw/), [`results/summary.json`](results/summary.json), [`results/summary.csv`](results/summary.csv), and archived pre-stratified summaries in [`archive/shared_index_bootstrap/`](archive/shared_index_bootstrap/).
 
 ## Acknowledgments

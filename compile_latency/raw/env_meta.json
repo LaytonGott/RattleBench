@@ -1,0 +1,69 @@
+{
+  "label": "official",
+  "timestamp_utc": "2026-12-21T17:45:49.259526+00:00",
+  "rustc_version": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "cargo_version": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+  "rattle_bin": "<RATTLE_ROOT>/build/rattle",
+  "rustc_parallel_frontend": "unavailable on stable 1.100.1 (-Z threads is nightly-only)",
+  "rustc_default_cgu": "16 (non-incremental) / 256 (incremental dev); overridden explicitly via -C codegen-units=<cores>",
+  "rattle_threads_default": "available_parallelism(); overridden explicitly via --threads <cores>",
+  "rattle_profile_flag": "PGO profile input for -O3, NOT a compile-time phase timer",
+  "cpu_map": {
+    "1": "0",
+    "8": "0,2,4,6,8,10,12,14"
+  },
+  "sizes": [
+    1000,
+    5000,
+    20000,
+    50000
+  ],
+  "layouts": [
+    "single",
+    "multi"
+  ],
+  "cores": [
+    1,
+    8
+  ],
+  "reps": 10,
+  "warmups": 2,
+  "seed": 20261220,
+  "modes": [
+    "rustc_debug_g",
+    "rustc_debug_nog",
+    "cargo_dev_cold",
+    "cargo_dev_inc_body",
+    "cargo_dev_inc_dep",
+    "rustc_opt",
+    "cargo_release_cold",
+    "rattle_debug_cold",
+    "rattle_o3_cold",
+    "rattle_inc_noop_overhead",
+    "rattle_inc_body",
+    "rattle_inc_dep",
+    "rattle_watch_body"
+  ],
+  "expected_total_rows": 2496,
+  "lock_info": {
+    "lock_mode": "atomic_o_creat_excl",
+    "lock_path": "<MEASUREMENT_LOCK>",
+    "lock_owner_token": "<redacted>",
+    "lock_acquired_utc": "2026-12-21T17:45:49.143282+00:00",
+    "recover_stale_enabled": false,
+    "recovered_note": ""
+  },
+  "timing_boundaries": {
+    "measure_rss_exec": "CLOCK_MONOTONIC inside measure_rss wrapping fork/execvp/wait4 (excludes taskset, Python startup, verify_binary).",
+    "fsync_plus_measure_rss": "edit_to_bin_ns = fsync_ns + measure_rss RB_WALL_NS; wall_ns = compiler_wall_ns = RB_WALL_NS.",
+    "trigger_to_ok": "rattle_inc_noop_overhead: perf_counter_ns from stdin '\\n' write to unbuffered 'ok\\n'.",
+    "fsync_plus_trigger_to_ok": "rattle_inc_{body,dep}: wall_ns = compiler_wall_ns (trigger->ok); edit_to_bin_ns = edit fsync start->ok.",
+    "fsync_to_ok_incl_poll": "rattle_watch_body: wall_ns = edit_to_bin_ns (fsync start->ok incl. poll); compiler_wall_ns is post-fsync lower bound.",
+    "telemetry_windows": "start_epoch_ms/end_epoch_ms bound the narrow timed window; outer_start_epoch_ms/outer_end_epoch_ms bound full run_one()."
+  },
+  "resource_accounting_limitations": {
+    "wait4_rusage": "wait4() rusage over the measure_rss child tree; ru_maxrss retains the wrapper's pre-exec RSS high-water mark if the child uses less.",
+    "proc_pid_stat_plus_session_vmhwm": "/proc/<pid>/stat utime+stime deltas cover the persistent compiler PID only (excluding reaped children; Rattle links internally). VmHWM is the session-wide peak RSS including the unmeasured initial build.",
+    "wsl2": "WSL2 virtualizes topology and hides physical P/E-core placement, cpufreq governors, and hardware PMU counters."
+  }
+}
