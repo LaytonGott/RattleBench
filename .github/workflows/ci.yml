@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  regression-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run regression tests (stdlib only)
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Run regression tests under python -O (stdlib only)
+        run: python3 -O -m unittest discover -s tests -v
+
+      - name: Verify reference summaries match raw data (read-only)
+        run: python3 analyze.py --check
+
+      - name: Verify three-session validation summaries (read-only)
+        run: |
+          python3 analyze.py --results-dir validation/session_a --check
+          python3 analyze.py --results-dir validation/session_b --check
+          python3 validation/scripts/analyze_validation.py --check
+
+      - name: Verify leave-one-workload-out sensitivity report (read-only)
+        run: python3 scripts/loo_sensitivity.py --check

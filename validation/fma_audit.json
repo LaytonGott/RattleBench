@@ -1,0 +1,160 @@
+{
+  "method": "objdump -d --no-show-raw-insn matching x86 FMA mnemonics (vfmadd/vfmsub/vfnmadd/vfnmsub/vfmaddsub/vfmsubadd)",
+  "workloads": {
+    "01_matmul": {
+      "01_matmul_cpp": {
+        "binary": "01_matmul_cpp",
+        "total_fma_instructions": 4,
+        "mnemonics": {
+          "vfmadd132sd": 2,
+          "vfmadd213pd": 1,
+          "vfmadd231pd": 1
+        },
+        "by_function_top12": {
+          "main": 4
+        }
+      },
+      "01_matmul_cpp_nofma": {
+        "binary": "01_matmul_cpp_nofma",
+        "total_fma_instructions": 0,
+        "mnemonics": {},
+        "by_function_top12": {}
+      },
+      "01_matmul_go": {
+        "binary": "01_matmul_go",
+        "total_fma_instructions": 8,
+        "mnemonics": {
+          "vfmadd231sd": 8
+        },
+        "by_function_top12": {
+          "main.main": 3,
+          "runtime.(*piController).next": 2,
+          "runtime.fastexprand": 1,
+          "runtime.(*gcControllerState).startCycle": 1,
+          "runtime.(*scavengerState).run": 1
+        }
+      },
+      "01_matmul_rattle_o3": {
+        "binary": "01_matmul_rattle_o3",
+        "total_fma_instructions": 0,
+        "mnemonics": {},
+        "by_function_top12": {}
+      },
+      "01_matmul_rattle_o3_wp": {
+        "binary": "01_matmul_rattle_o3_wp",
+        "total_fma_instructions": 0,
+        "mnemonics": {},
+        "by_function_top12": {}
+      },
+      "01_matmul_rust": {
+        "binary": "01_matmul_rust",
+        "total_fma_instructions": 0,
+        "mnemonics": {},
+        "by_function_top12": {}
+      },
+      "01_matmul_rust_oc": {
+        "binary": "01_matmul_rust_oc",
+        "total_fma_instructions": 0,
+        "mnemonics": {},
+        "by_function_top12": {}
+      }
+    },
+    "02_raytracer": {
+      "02_raytracer_cpp": {
+        "binary": "02_raytracer_cpp",
+        "total_fma_instructions": 106,
+        "mnemonics": {
+          "vfmadd132pd": 5,
+          "vfmadd132sd": 44,
+          "vfmadd213sd": 6,
+          "vfmadd231pd": 2,
+          "vfmadd231sd": 34,
+          "vfmsub132pd": 1,
+          "vfmsub132sd": 1,
+          "vfmsub231pd": 1,
+          "vfmsub231sd": 3,
+          "vfnmadd132pd": 1,
+          "vfnmadd132sd": 6,
+          "vfnmadd231pd": 1,
+          "vfnmadd231sd": 1
+        },
+        "by_function_top12": {
+          "main": 52,
+          "_ZL9trace_rayRK4Vec3S1_RKSt6vectorI6SphereSaIS3_EERKS2_I5LightSaIS8_EEiRm": 32,
+          "_ZL15intersect_sceneRK4Vec3S1_RKSt6vectorI6SphereSaIS3_EER3Hit.isra.0": 12,
+          "_ZL9sky_colorRK4Vec3": 8,
+          "_ZNK4Vec39normalizeEv": 2
+        }
+      },
+      "02_raytracer_cpp_nofma": {
+        "binary": "02_raytracer_cpp_nofma",
+        "total_fma_instructions": 0,
+        "mnemonics": {},
+        "by_function_top12": {}
+      },
+      "02_raytracer_go": {
+        "binary": "02_raytracer_go",
+        "total_fma_instructions": 83,
+        "mnemonics": {
+          "vfmadd213sd": 8,
+          "vfmadd231sd": 73,
+          "vfnmadd231sd": 2
+        },
+        "by_function_top12": {
+          "main.traceRay": 35,
+          "main.main": 11,
+          "math.archExp.abi0": 10,
+          "main.intersectScene": 10,
+          "main.skyColor": 8,
+          "runtime.(*piController).next": 2,
+          "math.tan": 2,
+          "runtime.fastexprand": 1,
+          "runtime.(*gcControllerState).startCycle": 1,
+          "runtime.(*scavengerState).run": 1,
+          "math.pow": 1,
+          "main.toByte": 1
+        }
+      },
+      "02_raytracer_rattle_o3": {
+        "binary": "02_raytracer_rattle_o3",
+        "total_fma_instructions": 166,
+        "mnemonics": {
+          "vfmadd231sd": 166
+        },
+        "by_function_top12": {
+          "core::num::elementary::power::any_power": 72,
+          "core::num::elementary::trig::impl-f64::tan": 33,
+          "core::num::elementary::power::impl-f64::powf": 23,
+          "bench_raytracer::trace_ray": 23,
+          "core::num::elementary::exp::exp_far": 15
+        }
+      },
+      "02_raytracer_rattle_o3_wp": {
+        "binary": "02_raytracer_rattle_o3_wp",
+        "total_fma_instructions": 157,
+        "mnemonics": {
+          "vfmadd231sd": 157
+        },
+        "by_function_top12": {
+          "core::num::elementary::power::any_power": 72,
+          "bench_raytracer::main": 24,
+          "bench_raytracer::trace_ray": 23,
+          "core::num::elementary::power::impl-f64::powf": 23,
+          "core::num::elementary::exp::exp_far": 15
+        }
+      },
+      "02_raytracer_rust": {
+        "binary": "02_raytracer_rust",
+        "total_fma_instructions": 0,
+        "mnemonics": {},
+        "by_function_top12": {}
+      },
+      "02_raytracer_rust_oc": {
+        "binary": "02_raytracer_rust_oc",
+        "total_fma_instructions": 0,
+        "mnemonics": {},
+        "by_function_top12": {}
+      }
+    }
+  }
+}

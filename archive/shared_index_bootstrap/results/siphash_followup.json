@@ -1,0 +1,12 @@
+{
+  "source": "results/raw/runs.csv (extra_hashmap_siphash, interleaved)",
+  "rust_siphash_median_ms": 98.819,
+  "rattle_siphash_median_ms": 124.225,
+  "rust_siphash_mops": 48.574,
+  "rattle_siphash_mops": 38.64,
+  "rattle_vs_rust_ratio": 1.2571,
+  "rattle_vs_rust_ci95": [
+    1.1687,
+    1.308
+  ]
+}

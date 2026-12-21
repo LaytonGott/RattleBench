@@ -1,0 +1,72 @@
+{
+  "protocol_version": "1.0",
+  "created_utc": "2026-12-20T02:14:00Z",
+  "purpose": "Non-disruptive multi-session benchmark validation under live host background activity without closing user apps or changing global system settings.",
+  "baseline_source": "validation/baseline/baseline_summary.json",
+  "baseline_window_sec": 60,
+  "baseline_anchor_stats": {
+    "win_cpu_total_pct_median": 18.162,
+    "win_cpu_total_pct_p75": 22.309,
+    "win_cpu_total_pct_p90": 27.875,
+    "win_cpu_total_pct_max": 44.984,
+    "win_cpu_perf_pct_median": 133.275,
+    "win_cpu_perf_pct_min": 105.96,
+    "win_proc_queue_len_median": 3.0,
+    "win_proc_queue_len_p90": 8.0,
+    "wsl_cpu_total_pct_median": 0.0,
+    "wsl_cpu_total_pct_max": 0.292,
+    "wsl_steal_pct_max": 0.0
+  },
+  "stability_gate": {
+    "description": "Evaluated before each short comparison block using live 1 Hz Windows and WSL2 telemetry. Defined prior to running either validation session and independently of benchmark timings.",
+    "win_cpu_med3_max_pct": 22.5,
+    "win_cpu_latest_max_pct": 28.0,
+    "win_proc_queue_latest_max": 8,
+    "wsl_cpu_latest_max_pct": 2.0,
+    "poll_interval_sec": 1.0,
+    "max_wait_sec_per_block": 25.0,
+    "on_timeout": "proceed_and_flag_gate_timeout_never_discard"
+  },
+  "sensitivity_filters_predefined": {
+    "rep_telemetry_stable": {
+      "description": "Applied strictly as a secondary sensitivity analysis alongside complete un-filtered results. Matches all telemetry samples in [start_epoch_ms - 1000, end_epoch_ms + 1000] (plus nearest sample if none fall inside).",
+      "win_cpu_total_max_pct": 27.9,
+      "win_proc_queue_max": 8,
+      "win_cpu_perf_min_pct": 120.0
+    },
+    "block_gate_pass": {
+      "description": "Subset of blocks where the pre-block stability gate passed prior to timeout."
+    }
+  },
+  "sessions": {
+    "reference": {
+      "dir": "results",
+      "seed": 20261219,
+      "reps": 15,
+      "warmups": 3,
+      "cpu_vcpu": 0,
+      "note": "Existing published reference dataset; never modified."
+    },
+    "session_a": {
+      "dir": "validation/session_a",
+      "seed": 20261220,
+      "reps": 15,
+      "warmups": 3,
+      "block_size_reps": 3,
+      "cpu_vcpu": 0,
+      "ordering": "shuffled_cyclic_latin_blocks"
+    },
+    "session_b": {
+      "dir": "validation/session_b",
+      "seed": 20261221,
+      "reps": 15,
+      "warmups": 3,
+      "block_size_reps": 3,
+      "cpu_vcpu": 0,
+      "ordering": "shuffled_cyclic_latin_blocks"
+    }
+  },
+  "cooldown_between_sessions_sec": 30,
+  "binary_strategy": "Build once into ~/rattlebench-val/bin using identical build_cmd() from run_benchmarks.py, record SHA-256 of every binary and compare against ~/rattlebench-run/bin if present, and reuse identical binaries across Session A and Session B.",
+  "data_retention": "Preserve 100% of measured rows including interference events and gate timeouts. Never selectively drop unfavorable timings."
+}

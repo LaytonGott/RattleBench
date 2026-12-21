@@ -1,0 +1,27 @@
+# Cross-platform line endings
+* text=auto eol=lf
+
+# Explicit LF for code, scripts, docs, JSON, YAML, and vector images
+*.py text eol=lf
+*.sh text eol=lf
+*.c text eol=lf
+*.rs text eol=lf
+*.cpp text eol=lf
+*.go text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.svg text eol=lf
+
+# Preserve RFC-4180 CRLF produced by Python csv.writer
+*.csv text eol=crlf
+
+# Binary artifacts (never normalize line endings)
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.tar binary
+*.gz binary

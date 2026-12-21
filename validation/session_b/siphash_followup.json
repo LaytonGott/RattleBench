@@ -1,0 +1,12 @@
+{
+  "source": "validation/session_b/raw/runs.csv (extra_hashmap_siphash, interleaved)",
+  "rust_siphash_median_ms": 92.46,
+  "rattle_siphash_median_ms": 109.152,
+  "rust_siphash_mops": 51.914,
+  "rattle_siphash_mops": 43.976,
+  "rattle_vs_rust_ratio": 1.1805,
+  "rattle_vs_rust_ci95": [
+    1.1446,
+    1.2463
+  ]
+}

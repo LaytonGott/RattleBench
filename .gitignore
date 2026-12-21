@@ -1,0 +1,28 @@
+# Local reproduction runs (keeps published reference results/ safe)
+runs/
+
+# Build artifacts
+build/
+target/
+*.o
+*.rto
+*.rts
+*.rtb
+*.rti
+*.rtm
+*.exe
+*.out
+*.ppm
+
+# Isolated third-party toolchains
+.tools/
+rattle-isolated/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS
+.DS_Store
+Thumbs.db

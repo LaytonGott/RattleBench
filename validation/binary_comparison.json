@@ -1,0 +1,472 @@
+{
+  "total_compared": 49,
+  "total_matched": 14,
+  "total_mismatched": 35,
+  "toolchains": {
+    "cpp": {
+      "matched": 11,
+      "mismatched": 0,
+      "text_byte_identical": 0,
+      "text_rip_only_diff": 0,
+      "text_other_diff": 0,
+      "differing_sections": {},
+      "files": []
+    },
+    "rust": {
+      "matched": 3,
+      "mismatched": 12,
+      "text_byte_identical": 0,
+      "text_rip_only_diff": 12,
+      "text_other_diff": 0,
+      "differing_sections": {
+        ".note.gnu.build-id": 12,
+        ".rela.dyn": 12,
+        ".rodata": 12,
+        ".text": 12
+      },
+      "files": [
+        {
+          "binary": "02_raytracer_rust",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rela.dyn",
+            ".rodata",
+            ".text"
+          ],
+          "text_status": "rip_relative_displacement_only",
+          "objdump_lines": 71559,
+          "raw_diff_insns": 42,
+          "non_rip_diffs": 0,
+          "rodata_addr_shifts_bytes": [
+            60
+          ]
+        },
+        {
+          "binary": "02_raytracer_rust_oc",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rela.dyn",
+            ".rodata",
+            ".text"
+          ],
+          "text_status": "rip_relative_displacement_only",
+          "objdump_lines": 71593,
+          "raw_diff_insns": 42,
+          "non_rip_diffs": 0,
+          "rodata_addr_shifts_bytes": [
+            60
+          ]
+        },
+        {
+          "binary": "03_intsort_rust",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rela.dyn",
+            ".rodata",
+            ".text"
+          ],
+          "text_status": "rip_relative_displacement_only",
+          "objdump_lines": 69249,
+          "raw_diff_insns": 1,
+          "non_rip_diffs": 0,
+          "rodata_addr_shifts_bytes": [
+            58
+          ]
+        },
+        {
+          "binary": "03_intsort_rust_oc",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rela.dyn",
+            ".rodata",
+            ".text"
+          ],
+          "text_status": "rip_relative_displacement_only",
+          "objdump_lines": 69330,
+          "raw_diff_insns": 1,
+          "non_rip_diffs": 0,
+          "rodata_addr_shifts_bytes": [
+            58
+          ]
+        },
+        {
+          "binary": "04_hashmap_rust",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rela.dyn",
+            ".rodata",
+            ".text"
+          ],
+          "text_status": "rip_relative_displacement_only",
+          "objdump_lines": 69728,
+          "raw_diff_insns": 25,
+          "non_rip_diffs": 0,
+          "rodata_addr_shifts_bytes": [
+            -58
+          ]
+        },
+        {
+          "binary": "04_hashmap_rust_oc",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rela.dyn",
+            ".rodata",
+            ".text"
+          ],
+          "text_status": "rip_relative_displacement_only",
+          "objdump_lines": 69785,
+          "raw_diff_insns": 25,
+          "non_rip_diffs": 0,
+          "rodata_addr_shifts_bytes": [
+            -58
+          ]
+        },
+        {
+          "binary": "05_textproc_rust",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rela.dyn",
+            ".rodata",
+            ".text"
+          ],
+          "text_status": "rip_relative_displacement_only",
+          "objdump_lines": 70127,
+          "raw_diff_insns": 8,
+          "non_rip_diffs": 0,
+          "rodata_addr_shifts_bytes": [
+            -59
+          ]
+        },
+        {
+          "binary": "05_textproc_rust_oc",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rela.dyn",
+            ".rodata",
+            ".text"
+          ],
+          "text_status": "rip_relative_displacement_only",
+          "objdump_lines": 70227,
+          "raw_diff_insns": 8,
+          "non_rip_diffs": 0,
+          "rodata_addr_shifts_bytes": [
+            -59
+          ]
+        },
+        {
+          "binary": "06_imageproc_rust",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rela.dyn",
+            ".rodata",
+            ".text"
+          ],
+          "text_status": "rip_relative_displacement_only",
+          "objdump_lines": 72306,
+          "raw_diff_insns": 29,
+          "non_rip_diffs": 0,
+          "rodata_addr_shifts_bytes": [
+            -60
+          ]
+        },
+        {
+          "binary": "06_imageproc_rust_oc",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rela.dyn",
+            ".rodata",
+            ".text"
+          ],
+          "text_status": "rip_relative_displacement_only",
+          "objdump_lines": 71443,
+          "raw_diff_insns": 29,
+          "non_rip_diffs": 0,
+          "rodata_addr_shifts_bytes": [
+            -60
+          ]
+        },
+        {
+          "binary": "extra_hashmap_siphash_rust",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rela.dyn",
+            ".rodata",
+            ".text"
+          ],
+          "text_status": "rip_relative_displacement_only",
+          "objdump_lines": 71221,
+          "raw_diff_insns": 38,
+          "non_rip_diffs": 0,
+          "rodata_addr_shifts_bytes": [
+            -60
+          ]
+        },
+        {
+          "binary": "extra_hashmap_stdlib_rust",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rela.dyn",
+            ".rodata",
+            ".text"
+          ],
+          "text_status": "rip_relative_displacement_only",
+          "objdump_lines": 71221,
+          "raw_diff_insns": 4,
+          "non_rip_diffs": 0,
+          "rodata_addr_shifts_bytes": [
+            59
+          ]
+        }
+      ]
+    },
+    "go": {
+      "matched": 0,
+      "mismatched": 8,
+      "text_byte_identical": 8,
+      "text_rip_only_diff": 0,
+      "text_other_diff": 0,
+      "differing_sections": {
+        ".debug_line": 8,
+        ".gopclntab": 8,
+        ".note.gnu.build-id": 8,
+        ".note.go.buildid": 8
+      },
+      "files": [
+        {
+          "binary": "01_matmul_go",
+          "differing_sections": [
+            ".debug_line",
+            ".gopclntab",
+            ".note.gnu.build-id",
+            ".note.go.buildid"
+          ],
+          "text_status": "byte_identical",
+          "gopclntab_path_only": true
+        },
+        {
+          "binary": "02_raytracer_go",
+          "differing_sections": [
+            ".debug_line",
+            ".gopclntab",
+            ".note.gnu.build-id",
+            ".note.go.buildid"
+          ],
+          "text_status": "byte_identical",
+          "gopclntab_path_only": true
+        },
+        {
+          "binary": "03_intsort_go",
+          "differing_sections": [
+            ".debug_line",
+            ".gopclntab",
+            ".note.gnu.build-id",
+            ".note.go.buildid"
+          ],
+          "text_status": "byte_identical",
+          "gopclntab_path_only": true
+        },
+        {
+          "binary": "04_hashmap_go",
+          "differing_sections": [
+            ".debug_line",
+            ".gopclntab",
+            ".note.gnu.build-id",
+            ".note.go.buildid"
+          ],
+          "text_status": "byte_identical",
+          "gopclntab_path_only": true
+        },
+        {
+          "binary": "05_textproc_go",
+          "differing_sections": [
+            ".debug_line",
+            ".gopclntab",
+            ".note.gnu.build-id",
+            ".note.go.buildid"
+          ],
+          "text_status": "byte_identical",
+          "gopclntab_path_only": true
+        },
+        {
+          "binary": "06_imageproc_go",
+          "differing_sections": [
+            ".debug_line",
+            ".gopclntab",
+            ".note.gnu.build-id",
+            ".note.go.buildid"
+          ],
+          "text_status": "byte_identical",
+          "gopclntab_path_only": true
+        },
+        {
+          "binary": "extra_hashmap_stdlib_go",
+          "differing_sections": [
+            ".debug_line",
+            ".gopclntab",
+            ".note.gnu.build-id",
+            ".note.go.buildid"
+          ],
+          "text_status": "byte_identical",
+          "gopclntab_path_only": true
+        },
+        {
+          "binary": "extra_sort_stdlib_go",
+          "differing_sections": [
+            ".debug_line",
+            ".gopclntab",
+            ".note.gnu.build-id",
+            ".note.go.buildid"
+          ],
+          "text_status": "byte_identical",
+          "gopclntab_path_only": true
+        }
+      ]
+    },
+    "rattle": {
+      "matched": 0,
+      "mismatched": 15,
+      "text_byte_identical": 15,
+      "text_rip_only_diff": 0,
+      "text_other_diff": 0,
+      "differing_sections": {
+        ".note.gnu.build-id": 13,
+        ".rodata": 15
+      },
+      "files": [
+        {
+          "binary": "01_matmul_rattle_o3",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        },
+        {
+          "binary": "01_matmul_rattle_o3_wp",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        },
+        {
+          "binary": "02_raytracer_rattle_o3",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        },
+        {
+          "binary": "02_raytracer_rattle_o3_wp",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        },
+        {
+          "binary": "03_intsort_rattle_o3",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        },
+        {
+          "binary": "03_intsort_rattle_o3_wp",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        },
+        {
+          "binary": "04_hashmap_rattle_o3",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        },
+        {
+          "binary": "04_hashmap_rattle_o3_wp",
+          "differing_sections": [
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        },
+        {
+          "binary": "05_textproc_rattle_o3",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        },
+        {
+          "binary": "05_textproc_rattle_o3_wp",
+          "differing_sections": [
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        },
+        {
+          "binary": "06_imageproc_rattle_o3",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        },
+        {
+          "binary": "06_imageproc_rattle_o3_wp",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        },
+        {
+          "binary": "extra_hashmap_siphash_rattle_o3",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        },
+        {
+          "binary": "extra_hashmap_stdlib_rattle_o3",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        },
+        {
+          "binary": "extra_sort_stdlib_rattle_o3",
+          "differing_sections": [
+            ".note.gnu.build-id",
+            ".rodata"
+          ],
+          "text_status": "byte_identical",
+          "rodata_path_only": true
+        }
+      ]
+    }
+  }
+}
