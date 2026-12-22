@@ -38,7 +38,8 @@ Six single-threaded workloads use identical algorithms, deterministic SplitMix64
 Verify the bundled reference data (any OS with Python 3; use `python` instead of `python3` on Windows if `python3` is not aliased). These stdlib-only checks run offline and do not modify tracked files. `--check` verifies internal derivation and raw checksum agreement; it does not cryptographically authenticate original hardware timings.
 
 ```bash
-bash -n scripts/setup_wsl.sh scripts/collect_env.sh
+bash -n scripts/setup_wsl.sh
+bash -n scripts/collect_env.sh
 python3 -m unittest discover -s tests -v
 python3 -O -m unittest discover -s tests -v
 python3 analyze.py --check
@@ -67,6 +68,8 @@ Run a new local benchmark (Linux/WSL2, x86-64-v3):
 ```bash
 # Option A: pinned official toolchains + pinned Rattle source checkout (build Rattle yourself)
 bash scripts/setup_wsl.sh --skip-rattle-binaries --yes
+# Then follow the full source-build steps in REPRODUCIBILITY.md (musl target,
+# rattle/bootstrap.sh, Bazel stdlib build) and pass --allow-custom-rattle when running.
 
 # Option B: explicit opt-in to unofficial prebuilt Rattle binaries (see SECURITY.md)
 bash scripts/setup_wsl.sh --allow-unofficial-rattle-binaries --yes

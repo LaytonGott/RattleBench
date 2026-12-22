@@ -27,9 +27,10 @@ jobs:
       - name: Verify SECURITY.md exists
         run: test -f SECURITY.md
 
-      - name: Validate shell scripts (bash -n and ShellCheck)
+      - name: Validate shell scripts (bash -n separately and ShellCheck)
         run: |
-          bash -n scripts/setup_wsl.sh scripts/collect_env.sh
+          bash -n scripts/setup_wsl.sh
+          bash -n scripts/collect_env.sh
           shellcheck -S warning scripts/setup_wsl.sh scripts/collect_env.sh
 
       - name: Run regression tests (stdlib only)

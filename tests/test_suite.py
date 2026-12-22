@@ -414,14 +414,14 @@ def _write_synthetic_run(
                     "suite": "core", "workload": w, "lang": l, "phase": "warmup", "rep": r, "order_idx": -1,
                     "internal_ns": 10000000, "wall_ns": 11000000, "peak_rss_kb": 4096,
                     "user_s": 0.01, "sys_s": 0.0, "minflt": 10, "majflt": 0,
-                    "throughput": 10.0, "throughput_unit": "ops/s", "checksum": "abc:1",
+                    "throughput": 10.0, "throughput_unit": "ops/s", "checksum": "1.000000:2.000000",
                 })
             for r in range(reps):
                 runs.append({
                     "suite": "core", "workload": w, "lang": l, "phase": "measure", "rep": r, "order_idx": 0,
                     "internal_ns": 10000000, "wall_ns": 11000000, "peak_rss_kb": 4096,
                     "user_s": 0.01, "sys_s": 0.0, "minflt": 10, "majflt": 0,
-                    "throughput": 10.0, "throughput_unit": "ops/s", "checksum": "abc:1",
+                    "throughput": 10.0, "throughput_unit": "ops/s", "checksum": "1.000000:2.000000",
                 })
         details = {l: {"ok": True} for l in wl_langs} if w == "01_matmul" else {}
         entry = {"ok": val_ok, "all_reps_consistent": consistent, "inconsistencies": {}, "details": details}
@@ -437,7 +437,7 @@ def _write_synthetic_run(
                     "suite": "extra_stdlib", "workload": "extra_hashmap_siphash", "lang": l, "phase": "measure", "rep": r, "order_idx": 0,
                     "internal_ns": 10000000, "wall_ns": 11000000, "peak_rss_kb": 4096,
                     "user_s": 0.01, "sys_s": 0.0, "minflt": 10, "majflt": 0,
-                    "throughput": 10.0, "throughput_unit": "Mops/s", "checksum": "abc:1",
+                    "throughput": 10.0, "throughput_unit": "Mops/s", "checksum": "1.000000:2.000000",
                 })
         val["extra_hashmap_siphash"] = {"ok": True, "all_reps_consistent": True, "inconsistencies": {}, "details": {}}
     if not pixel_exact:
@@ -605,7 +605,7 @@ class TestReleaseReviewFixes(unittest.TestCase):
                         for l in ("cpp", "rust", "go", "rattle_o3"):
                             wr.writerow([
                                 "extra_stdlib", "extra_sort_stdlib", l, "measure", 0, 0,
-                                10000000, 11000000, 4096, 0.01, 0.0, 10, 0, 10.0, "ops/s", "abc:1",
+                                10000000, 11000000, 4096, 0.01, 0.0, 10, 0, 10.0, "ops/s", "1.000000:2.000000",
                             ])
                     with (raw / "compile_times.csv").open("a", newline="", encoding="utf-8") as f:
                         wr = csv.writer(f)
@@ -1255,7 +1255,7 @@ class TestReleaseCandidateValidation(unittest.TestCase):
                         "phase": "measure", "rep": str(rep), "order_idx": "0",
                         "internal_ns": "10000000", "wall_ns": "11000000", "peak_rss_kb": "4096",
                         "user_s": "0.01", "sys_s": "0.0", "minflt": "10", "majflt": "0",
-                        "throughput": "10.0", "throughput_unit": "ops/s", "checksum": "abc:1",
+                        "throughput": "10.0", "throughput_unit": "ops/s", "checksum": "1.000000:2.000000",
                     })
                 compiles.append({
                     "suite": "core", "workload": "07_unexpected", "lang": lg,

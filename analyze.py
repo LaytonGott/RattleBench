@@ -211,8 +211,46 @@ def main():
         distinct = set(lang_chks.values())
         ventry = validation.get(wl)
         if wl == "01_matmul":
-            # 01_matmul allows tiny FP contraction differences only when validation.json marks that variant ok.
+            # 01_matmul checksums are formatted as "<trace>:<frob_sq>" (6 decimal places).
+            # Parse every variant numerically, enforce documented 1e-11 relative tolerance
+            # plus 1e-6 print-rounding slack, and require exact agreement among exact-match variants.
             details = ventry.get("details", {}) if isinstance(ventry, dict) else {}
+            parsed_matmul = {}
+            for lg, chk in sorted(lang_chks.items()):
+                parts = chk.split(":")
+                if len(parts) != 2:
+                    raise SystemExit(
+                        f"Malformed 01_matmul checksum in runs.csv for {lg}: {chk!r} (expected '<trace>:<frob_sq>')"
+                    )
+                try:
+                    tr_val = float(parts[0])
+                    fr_val = float(parts[1])
+                except ValueError as exc:
+                    raise SystemExit(
+                        f"Non-numeric 01_matmul checksum in runs.csv for {lg}: {chk!r}"
+                    ) from exc
+                if not (math.isfinite(tr_val) and math.isfinite(fr_val)):
+                    raise SystemExit(
+                        f"Non-finite 01_matmul checksum in runs.csv for {lg}: {chk!r}"
+                    )
+                parsed_matmul[lg] = (tr_val, fr_val)
+                d_info = details.get(lg)
+                if not isinstance(d_info, dict) or d_info.get("ok") is not True:
+                    raise SystemExit(f"Missing or failed 01_matmul validation details for {lg}")
+
+            ref_lang = "cpp_nofma" if "cpp_nofma" in parsed_matmul else (
+                "rust" if "rust" in parsed_matmul else sorted(parsed_matmul)[0]
+            )
+            ref_tr, ref_fr = parsed_matmul[ref_lang]
+            for lg, (tr_val, fr_val) in sorted(parsed_matmul.items()):
+                tr_tol = 1e-11 * max(1.0, abs(ref_tr)) + 1e-6
+                fr_tol = 1e-11 * max(1.0, abs(ref_fr)) + 1e-6
+                if abs(tr_val - ref_tr) > tr_tol or abs(fr_val - ref_fr) > fr_tol:
+                    raise SystemExit(
+                        f"01_matmul checksum out of FP tolerance in runs.csv for {lg}: "
+                        f"{lang_chks[lg]} vs ref {ref_lang}={lang_chks[ref_lang]}"
+                    )
+
             non_fma_chks = {
                 chk
                 for lg, chk in lang_chks.items()
@@ -222,10 +260,6 @@ def main():
                 raise SystemExit(
                     f"Exact-match variants disagree on 01_matmul checksums in runs.csv: {lang_chks}"
                 )
-            for lg, chk in sorted(lang_chks.items()):
-                d_info = details.get(lg)
-                if not isinstance(d_info, dict) or d_info.get("ok") is not True:
-                    raise SystemExit(f"Missing or failed 01_matmul validation details for {lg}")
         elif len(distinct) > 1:
             raise SystemExit(
                 f"Cross-language checksum mismatch in runs.csv for {wl}: {lang_chks}"

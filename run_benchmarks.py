@@ -87,9 +87,19 @@ def verify_rattle_provenance(rattle_root: Path, allow_custom: bool) -> dict:
             "to run and record it as custom."
         )
     rti_hashes = {}
+    missing_rtis = []
     for crate in RATTLE_STDLIB_CRATES:
         rti = rattle_root / "bazel-bin" / "library" / crate / f"{crate}.rti"
-        rti_hashes[crate] = _sha256_file(rti) if rti.is_file() else "missing"
+        if not rti.is_file():
+            missing_rtis.append(str(rti))
+        else:
+            rti_hashes[crate] = _sha256_file(rti)
+    if missing_rtis:
+        raise SystemExit(
+            "Missing Rattle stdlib .rti file(s):\n  "
+            + "\n  ".join(missing_rtis)
+            + "\nBuild the stdlib first with Bazel (see REPRODUCIBILITY.md)."
+        )
     return {
         "rattle_sha256": rattle_sha,
         "rattle_is_known_release": is_known,
@@ -332,6 +342,12 @@ def main():
         staging_resolved = ensure_unprotected_output(args.staging_dir, REPO_ROOT)
         if staging_resolved.exists():
             raise SystemExit(f"Staging directory already exists: {staging_resolved}. Refusing to overwrite or delete it.")
+
+    # Verify compiler binary and stdlib .rti files BEFORE creating any staging/output dirs
+    rattle_prov = verify_rattle_provenance(args.rattle_root, allow_custom=args.allow_custom_rattle)
+    harness_commit, harness_dirty = _harness_git_info(REPO_ROOT)
+
+    if args.staging_dir is not None:
         work_dir = staging_resolved
         work_dir.mkdir(parents=True, exist_ok=False)
     else:
@@ -363,9 +379,6 @@ def main():
         wrap_bin, wrapper_link = build_rss_wrapper(work_dir)
         rss_floor_kb = measure_rss_floor(wrap_bin, args.cpu)
         print(f"    RSS wrapper ({wrapper_link}) floor (/bin/true): {rss_floor_kb} KiB ({rss_floor_kb/1024:.2f} MiB)")
-
-        rattle_prov = verify_rattle_provenance(args.rattle_root, allow_custom=args.allow_custom_rattle)
-        harness_commit, harness_dirty = _harness_git_info(REPO_ROOT)
 
         print("==> Collecting environment metadata...")
         env_json = json.loads(

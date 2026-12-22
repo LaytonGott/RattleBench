@@ -14,10 +14,10 @@
 #   --allow-unofficial-rattle-binaries.
 #
 # Official toolchain pins (verified 2026-12-22):
-#   rustup-init 1.29.4 (installs rustc/cargo 1.100.1)
+#   rustup-init 1.29.4 (installs rustc/cargo 1.100.1 via rustup verification)
 #   Go go1.27.5 linux-amd64
-#   Bazelisk v1.31.0 linux-amd64
-#   Bazel 9.3.1 linux-x86_64 (enforced via BAZELISK_VERIFY_SHA256)
+#   Bazel 9.3.1 linux-x86_64 (direct download, SHA-256 verified before every run,
+#     executed by absolute path; Bazelisk is no longer used)
 set -euo pipefail
 
 TOOLS_DIR="${RATTLEBENCH_TOOLS_DIR:-$HOME/.rattlebench-tools}"
@@ -36,11 +36,8 @@ GO_VERSION="go1.27.5"
 GO_URL="https://go.dev/dl/${GO_VERSION}.linux-amd64.tar.gz"
 GO_SHA256="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
 
-BAZELISK_VERSION="v1.31.0"
-BAZELISK_URL="https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-amd64"
-BAZELISK_SHA256="37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1"
-
 BAZEL_VERSION="9.3.1"
+BAZEL_URL="https://releases.bazel.build/${BAZEL_VERSION}/release/bazel-${BAZEL_VERSION}-linux-x86_64"
 BAZEL_SHA256="7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c"
 
 RATTLE_ARCHIVE="rattle-x86_64-unknown-linux-musl.tar.gz"
@@ -68,12 +65,12 @@ Options:
                                       binaries from suryarajendhran/rattle-builds (unattested;
                                       described by the builder as unmodified and reproducible, not
                                       independently verified by RattleBench).
-  --skip-rattle-binaries              Install pinned Rust, Go, Bazelisk, and the pinned Rattle
+  --skip-rattle-binaries              Install pinned Rust, Go, Bazel, and the pinned Rattle
                                       source checkout only (build Rattle from source yourself).
   --replace-binaries                  Allow replacing existing compiler binaries whose SHA-256
                                       differs (saves a timestamped .bak copy first).
-  --allow-version-mismatch            Allow reusing existing rustc/go/bazel on PATH with a
-                                      different version than the pinned reference versions.
+  --allow-version-mismatch            Allow reusing existing rustc/go on PATH with a different
+                                      version than the pinned reference versions.
   --skip-preflight                    Skip architecture/AVX2/disk checks (intended for tests).
   -h, --help                          Show this help message and exit.
 EOF
@@ -125,7 +122,7 @@ Refusing to download unofficial third-party Rattle binaries without explicit opt
 Choose one of:
   1. Source build (no third-party compiler binaries):
        bash scripts/setup_wsl.sh --skip-rattle-binaries --yes
-     Then follow ./bootstrap.sh in anthropics/rattle (4 to 6 hours, 32 GiB RAM).
+     Then follow the full source-build steps printed at the end (and in REPRODUCIBILITY.md).
   2. Explicit opt-in to unofficial prebuilt binaries (suryarajendhran/rattle-builds):
        bash scripts/setup_wsl.sh --allow-unofficial-rattle-binaries --yes
 
@@ -190,19 +187,43 @@ download_verified() {
   mv -f "$partial" "$dest"
 }
 
-check_version_match() {
+check_version_regex() {
   local label="$1"
   local actual="$2"
-  local expected_substr="$3"
-  if [[ "$actual" != *"$expected_substr"* ]]; then
+  local regex="$3"
+  local expected_desc="$4"
+  if ! [[ "$actual" =~ $regex ]]; then
     if [ "$ALLOW_VERSION_MISMATCH" -eq 1 ]; then
-      echo "WARNING: Reusing $label version '$actual' (expected '$expected_substr')." >&2
+      echo "WARNING: Reusing $label version '$actual' (expected exact '$expected_desc')." >&2
     else
-      echo "ERROR: Existing $label version '$actual' does not match pinned '$expected_substr'." >&2
+      echo "ERROR: Existing $label version '$actual' does not match pinned '$expected_desc'." >&2
       echo "       Install the pinned version or pass --allow-version-mismatch." >&2
       exit 1
     fi
   fi
+}
+
+check_binary_target() {
+  local dest="$1"
+  local expected="$2"
+  if [ -e "$dest" ]; then
+    if [ ! -f "$dest" ] || [ -L "$dest" ]; then
+      echo "ERROR: $dest exists and is not a regular file; refusing to replace it." >&2
+      return 1
+    fi
+    local existing_sha
+    existing_sha="$(sha256sum "$dest" | awk '{print $1}')"
+    if [ "$existing_sha" = "$expected" ]; then
+      return 0
+    fi
+    if [ "$REPLACE_BINARIES" -ne 1 ]; then
+      echo "ERROR: $dest already exists with a different SHA-256 ($existing_sha)." >&2
+      echo "       Refusing to overwrite a custom or source-built binary." >&2
+      echo "       Pass --replace-binaries to back it up and replace it." >&2
+      return 1
+    fi
+  fi
+  return 0
 }
 
 install_binary_safe() {
@@ -211,30 +232,50 @@ install_binary_safe() {
   local expected="$3"
 
   verify_sha256 "$src" "$expected"
+  check_binary_target "$dest" "$expected"
   if [ -e "$dest" ]; then
-    if [ ! -f "$dest" ] || [ -L "$dest" ]; then
-      echo "ERROR: $dest exists and is not a regular file; refusing to replace it." >&2
-      exit 1
-    fi
     local existing_sha
     existing_sha="$(sha256sum "$dest" | awk '{print $1}')"
     if [ "$existing_sha" = "$expected" ]; then
       echo "==> $dest already matches expected SHA-256; skipping."
       return 0
     fi
-    if [ "$REPLACE_BINARIES" -ne 1 ]; then
-      echo "ERROR: $dest already exists with a different SHA-256 ($existing_sha)." >&2
-      echo "       Refusing to overwrite a custom or source-built binary." >&2
-      echo "       Pass --replace-binaries to back it up and replace it." >&2
-      exit 1
-    fi
-    local stamp backup
+    local stamp backup_dir backup
     stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-    backup="${dest}.bak.${stamp}"
+    backup_dir="$ISO_DIR/backups"
+    mkdir -p "$backup_dir"
+    backup="${backup_dir}/$(basename "$dest").bak.${stamp}"
+    if [ -e "$backup" ]; then
+      backup="${backup}.$$"
+    fi
     cp -p "$dest" "$backup"
     echo "==> Backed up existing binary to $backup"
   fi
   install -m 755 "$src" "$dest"
+}
+
+check_checkout_clean() {
+  local checkout="$1"
+  local unexpected=""
+  local line path
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    # porcelain -uall format: "XY path"
+    path="${line:3}"
+    case "$line" in
+      "?? antt/bin/antt"|"?? antt/bin/antt-core")
+        # Known installer outputs under upstream's unignored antt/bin/
+        ;;
+      *)
+        unexpected="${unexpected}  ${line}"$'\n'
+        ;;
+    esac
+  done < <(git -C "$checkout" status --porcelain -uall)
+  if [ -n "$unexpected" ]; then
+    echo "ERROR: $checkout has modified or unexpected untracked files; refusing to reuse:" >&2
+    printf "%s" "$unexpected" >&2
+    exit 1
+  fi
 }
 
 # Preflight checks before any download or write
@@ -272,10 +313,12 @@ trap cleanup EXIT
 mkdir -p "$TOOLS_DIR/bin"
 export PATH="$TOOLS_DIR/bin:$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 
-# Rust (reuse existing rustc only if version matches pin, else install pinned rustup + 1.100.1)
+# Rust (exact version match if already installed; otherwise pinned rustup + 1.100.1)
+# Note: rustup itself fetches the 1.100.1 toolchain using rustup's own verification;
+# the toolchain archive hash is not pinned in this repository.
 if [ -x "$HOME/.cargo/bin/rustc" ] || command -v rustc >/dev/null 2>&1; then
   EXISTING_RUSTC="$(rustc --version)"
-  check_version_match "rustc" "$EXISTING_RUSTC" "$RUST_TOOLCHAIN"
+  check_version_regex "rustc" "$EXISTING_RUSTC" '^rustc 1\.100\.1([ +-]|$)' "$RUST_TOOLCHAIN"
   echo "==> Reusing $EXISTING_RUSTC"
 else
   echo "==> Installing pinned rustup ${RUSTUP_VERSION} and Rust ${RUST_TOOLCHAIN}..."
@@ -284,10 +327,10 @@ else
   "$TMP_DIR/rustup-init" -y --default-toolchain "$RUST_TOOLCHAIN" --profile minimal --no-modify-path
 fi
 
-# Go (reuse existing go only if version matches pin, else install pinned tarball into versioned dir)
+# Go (exact version match if already installed; otherwise pinned tarball in versioned dir)
 if command -v go >/dev/null 2>&1; then
   EXISTING_GO="$(go version)"
-  check_version_match "go" "$EXISTING_GO" "$GO_VERSION"
+  check_version_regex "go" "$EXISTING_GO" '^go version go1\.27\.5([ +-]|$)' "$GO_VERSION"
   echo "==> Reusing $EXISTING_GO"
 else
   GO_DEST="$TOOLS_DIR/go/$GO_VERSION"
@@ -304,16 +347,43 @@ else
   ln -sf "$GO_DEST/bin/gofmt" "$TOOLS_DIR/bin/gofmt"
 fi
 
-# Bazelisk (pinned + verified; enforces Bazel 9.3.1 SHA-256 via BAZELISK_VERIFY_SHA256)
-if command -v bazel >/dev/null 2>&1; then
-  echo "==> Reusing existing bazel: $(command -v bazel)"
-else
-  echo "==> Installing pinned Bazelisk ${BAZELISK_VERSION} as $TOOLS_DIR/bin/bazel..."
-  download_verified "$BAZELISK_URL" "$TMP_DIR/bazelisk" "$BAZELISK_SHA256"
-  chmod 755 "$TMP_DIR/bazelisk"
-  install -m 755 "$TMP_DIR/bazelisk" "$TOOLS_DIR/bin/bazel"
+# Bazel (direct download into versioned project dir; NEVER uses Bazelisk or PATH bazel;
+# SHA-256 verified on every run before executing by absolute path)
+BAZEL_DIR="$TOOLS_DIR/bazel/$BAZEL_VERSION"
+BAZEL_BIN="$BAZEL_DIR/bazel"
+if [ -e "$BAZEL_BIN" ]; then
+  if [ ! -f "$BAZEL_BIN" ] || [ -L "$BAZEL_BIN" ]; then
+    echo "ERROR: $BAZEL_BIN exists and is not a regular file; refusing to use it." >&2
+    exit 1
+  fi
+  if ! verify_sha256 "$BAZEL_BIN" "$BAZEL_SHA256"; then
+    if [ "$REPLACE_BINARIES" -ne 1 ]; then
+      echo "ERROR: Cached Bazel $BAZEL_BIN failed SHA-256 check; refusing to execute it." >&2
+      echo "       Remove it or pass --replace-binaries to back it up and re-download." >&2
+      exit 1
+    fi
+    stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+    backup="${BAZEL_BIN}.bak.${stamp}"
+    cp -p "$BAZEL_BIN" "$backup"
+    echo "==> Backed up unexpected Bazel binary to $backup"
+    rm -f "$BAZEL_BIN"
+  else
+    echo "==> Reusing verified Bazel ${BAZEL_VERSION}: $BAZEL_BIN"
+  fi
 fi
-export BAZELISK_VERIFY_SHA256="$BAZEL_SHA256"
+if [ ! -e "$BAZEL_BIN" ]; then
+  echo "==> Downloading pinned Bazel ${BAZEL_VERSION} directly (no Bazelisk)..."
+  mkdir -p "$BAZEL_DIR"
+  download_verified "$BAZEL_URL" "$BAZEL_BIN" "$BAZEL_SHA256"
+  chmod 755 "$BAZEL_BIN"
+fi
+# Re-verify Bazel SHA-256 and exact version immediately before use
+verify_sha256 "$BAZEL_BIN" "$BAZEL_SHA256"
+BAZEL_VER_OUT="$("$BAZEL_BIN" --version)"
+if ! [[ "$BAZEL_VER_OUT" =~ ^bazel\ 9\.3\.1([ +-]|$) ]]; then
+  echo "ERROR: Bazel binary at $BAZEL_BIN reported unexpected version '$BAZEL_VER_OUT' (expected 'bazel ${BAZEL_VERSION}')." >&2
+  exit 1
+fi
 
 # Separate-directory Rattle source checkout pinned to exact commit
 mkdir -p "$ISO_DIR/downloads"
@@ -334,11 +404,7 @@ if [ -e "$RATTLE_CHECKOUT" ]; then
     echo "ERROR: $RATTLE_CHECKOUT is at commit $EXISTING_COMMIT, expected $COMMIT; refusing to overwrite." >&2
     exit 1
   fi
-  DIRTY_STATUS="$(git -C "$RATTLE_CHECKOUT" status --porcelain)"
-  if [ -n "$DIRTY_STATUS" ]; then
-    echo "ERROR: $RATTLE_CHECKOUT has modified or untracked files; refusing to reuse." >&2
-    exit 1
-  fi
+  check_checkout_clean "$RATTLE_CHECKOUT"
   if [ -e "$RATTLE_CHECKOUT/user.bazelrc" ] || [ -e "$RATTLE_CHECKOUT/rattle/user.bazelrc" ]; then
     echo "ERROR: Found unexpected user.bazelrc inside $RATTLE_CHECKOUT; refusing to reuse." >&2
     exit 1
@@ -355,8 +421,18 @@ else
 fi
 
 if [ "$SKIP_RATTLE_BINARIES" -eq 1 ]; then
-  echo "==> Pinned toolchains and Rattle source checkout ready at $RATTLE_CHECKOUT."
-  echo "    Build Rattle from source via ./bootstrap.sh in $RATTLE_CHECKOUT."
+  cat <<EOF
+==> Pinned toolchains and Rattle source checkout ready at $RATTLE_CHECKOUT.
+    Verified Bazel ${BAZEL_VERSION} installed at: $BAZEL_BIN
+
+Next steps to build Rattle from source (no third-party compiler binaries):
+  1. rustup target add x86_64-unknown-linux-musl
+  2. cd "$RATTLE_CHECKOUT/rattle" && ./bootstrap.sh   # 4 to 6 hours, 32 GiB RAM
+  3. cd "$RATTLE_CHECKOUT/rattle" && "$BAZEL_BIN" build --output_groups=code //library/{core,os,access,heap,global,alloc,std}
+  4. "$BAZEL_BIN" shutdown || true
+  5. Run benchmarks with --allow-custom-rattle (expected if hash differs from unofficial release):
+       python3 run_benchmarks.py --allow-custom-rattle --reps 15 --warmups 3 --compile-reps 5 --cpu 0
+EOF
   exit 0
 fi
 
@@ -369,7 +445,12 @@ mkdir -p "$TMP_DIR/extracted"
 tar -xzf "$DOWNLOAD_DIR/$RATTLE_ARCHIVE" -C "$TMP_DIR/extracted"
 BIN_STAGE="$TMP_DIR/extracted/rattle-x86_64-unknown-linux-musl"
 
+# Preflight all three binary targets BEFORE modifying any of them (prevents mixed sets)
 mkdir -p "$RATTLE_CHECKOUT/rattle/build" "$RATTLE_CHECKOUT/antt/bin"
+check_binary_target "$RATTLE_CHECKOUT/rattle/build/rattle" "$RATTLE_BIN_SHA256"
+check_binary_target "$RATTLE_CHECKOUT/antt/bin/antt" "$ANTT_BIN_SHA256"
+check_binary_target "$RATTLE_CHECKOUT/antt/bin/antt-core" "$ANTT_CORE_BIN_SHA256"
+
 install_binary_safe "$BIN_STAGE/rattle" "$RATTLE_CHECKOUT/rattle/build/rattle" "$RATTLE_BIN_SHA256"
 install_binary_safe "$BIN_STAGE/antt" "$RATTLE_CHECKOUT/antt/bin/antt" "$ANTT_BIN_SHA256"
 install_binary_safe "$BIN_STAGE/antt-core" "$RATTLE_CHECKOUT/antt/bin/antt-core" "$ANTT_CORE_BIN_SHA256"
@@ -403,8 +484,11 @@ else
   printf "%s\n" "$CHECKED_ARCHIVE_SHA256" > "$CHECKED_STAMP"
 fi
 
-echo "==> Building Rattle stdlib code artifacts (.rti/.rts/.rtb) with Bazel ${BAZEL_VERSION}..."
+# Re-verify Bazel SHA-256 right before build invocation and execute strictly by absolute path
+verify_sha256 "$BAZEL_BIN" "$BAZEL_SHA256"
+echo "==> Building Rattle stdlib code artifacts (.rti/.rts/.rtb) with verified Bazel ${BAZEL_VERSION}..."
 cd "$RATTLE_CHECKOUT/rattle"
-bazel build --define checked=take --output_groups=code //library/{core,os,access,heap,global,alloc,std}
-bazel shutdown || true
-echo "==> Setup complete. Add $TOOLS_DIR/bin to PATH if Go or Bazel were installed there."
+"$BAZEL_BIN" build --define checked=take --output_groups=code //library/{core,os,access,heap,global,alloc,std}
+"$BAZEL_BIN" shutdown || true
+echo "==> Setup complete. Verified Bazel binary: $BAZEL_BIN"
+echo "==> Add $TOOLS_DIR/bin to PATH if Go was installed there."

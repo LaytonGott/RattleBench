@@ -114,9 +114,19 @@ def verify_rattle_provenance(rattle_root: Path, allow_custom: bool) -> dict:
             "to run and record it as custom."
         )
     rti_hashes = {}
+    missing_rtis = []
     for crate in RATTLE_STDLIB_CRATES:
         rti = rattle_root / "bazel-bin" / "library" / crate / f"{crate}.rti"
-        rti_hashes[crate] = sha256_file(rti) if rti.is_file() else "missing"
+        if not rti.is_file():
+            missing_rtis.append(str(rti))
+        else:
+            rti_hashes[crate] = sha256_file(rti)
+    if missing_rtis:
+        raise SystemExit(
+            "Missing Rattle stdlib .rti file(s):\n  "
+            + "\n  ".join(missing_rtis)
+            + "\nBuild the stdlib first with Bazel (see REPRODUCIBILITY.md)."
+        )
     return {
         "rattle_sha256": rattle_sha,
         "rattle_is_known_release": is_known,

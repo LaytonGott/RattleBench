@@ -33,7 +33,9 @@ RattleBench keeps comparisons small, auditable, and reproducible. Changes should
 - Visual workloads must write PPM files under `--dump`, `--dump-in`, and `--dump-out` for pixel-by-pixel comparison.
 - Before opening a pull request, run every check that CI runs (see `.github/workflows/ci.yml`):
   - `test -f SECURITY.md`
-  - `bash -n scripts/setup_wsl.sh scripts/collect_env.sh` (and `shellcheck -S warning scripts/setup_wsl.sh scripts/collect_env.sh` if installed)
+  - `bash -n scripts/setup_wsl.sh`
+  - `bash -n scripts/collect_env.sh`
+  - `shellcheck -S warning scripts/setup_wsl.sh scripts/collect_env.sh` (if installed)
   - `python3 -m unittest discover -s tests -v`
   - `python3 -O -m unittest discover -s tests -v`
   - `python3 analyze.py --check`

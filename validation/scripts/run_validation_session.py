@@ -160,7 +160,9 @@ def make_balanced_orders(langs, n_reps: int, seed: int):
     return orders
 
 
-def build_all_once(base_env, manifest_path: Path, staging_dir: Path | None, ref_bin_dir: Path | None, rattle_root: Path):
+def build_all_once(base_env, manifest_path: Path, staging_dir: Path | None, ref_bin_dir: Path | None, rattle_root: Path, allow_custom_rattle: bool = False):
+    rattle_prov = rb.verify_rattle_provenance(rattle_root, allow_custom=allow_custom_rattle)
+    harness_commit, harness_dirty = rb._harness_git_info(REPO_ROOT)
     if staging_dir is not None:
         staging_resolved = ensure_unprotected_output(staging_dir, REPO_ROOT)
         if staging_resolved.exists():
@@ -256,6 +258,11 @@ def build_all_once(base_env, manifest_path: Path, staging_dir: Path | None, ref_
         "wrap_bin": str(wrap_bin_out),
         "wrapper_link_mode": wrapper_link,
         "wrap_sha256": sha256_file(wrap_bin_out),
+        "harness_commit": harness_commit,
+        "harness_dirty": harness_dirty,
+        "rattle_sha256": rattle_prov["rattle_sha256"],
+        "rattle_is_known_release": rattle_prov["rattle_is_known_release"],
+        "stdlib_rti_sha256": rattle_prov["stdlib_rti_sha256"],
         "binaries": binaries,
         "ref_compare": ref_compare,
         "compile_rows": compile_rows,
@@ -317,7 +324,15 @@ def main():
     p.add_argument("--staging-dir", type=Path, default=None)
     p.add_argument("--ref-bin", type=Path, default=None, help="Optional reference bin/ dir for SHA-256 comparison")
     p.add_argument("--rattle-root", type=Path, default=rb.DEFAULT_RATTLE_ROOT)
+    p.add_argument("--allow-custom-rattle", action="store_true", help="Allow a Rattle binary whose SHA-256 differs from release rattle-3237c1496")
     args = p.parse_args()
+
+    if args.cpu < 0:
+        raise SystemExit(f"--cpu must be >= 0, got {args.cpu}.")
+    if hasattr(os, "sched_getaffinity"):
+        allowed_cpus = os.sched_getaffinity(0)
+        if args.cpu not in allowed_cpus:
+            raise SystemExit(f"--cpu {args.cpu} is not in available CPUs {sorted(allowed_cpus)}.")
 
     base_env = rb.env_with_toolchains()
     manifest_path = Path(args.manifest)
@@ -328,7 +343,7 @@ def main():
             raise SystemExit(
                 f"Manifest file already exists: {manifest_path}. Refusing to overwrite existing manifest."
             )
-        build_all_once(base_env, manifest_path, args.staging_dir, args.ref_bin, args.rattle_root)
+        build_all_once(base_env, manifest_path, args.staging_dir, args.ref_bin, args.rattle_root, allow_custom_rattle=args.allow_custom_rattle)
         return
 
     out_dir = ensure_unprotected_output(Path(args.out_dir), REPO_ROOT)
@@ -400,6 +415,14 @@ def main():
         )
         env_json["rss_floor_kb"] = rss_floor_kb
         env_json["validation_schema_version"] = 2
+        harness_commit, harness_dirty = rb._harness_git_info(REPO_ROOT)
+        env_json["harness_commit"] = harness_commit
+        env_json["harness_dirty"] = harness_dirty
+        env_json["build_harness_commit"] = manifest.get("harness_commit", "unavailable")
+        env_json["build_harness_dirty"] = manifest.get("harness_dirty")
+        env_json["rattle_sha256"] = manifest.get("rattle_sha256", "unavailable")
+        env_json["rattle_is_known_release"] = manifest.get("rattle_is_known_release")
+        env_json["stdlib_rti_sha256"] = manifest.get("stdlib_rti_sha256", {})
         env_json["runner_args"] = {
             "reps": n_reps,
             "warmups": n_warmups,
