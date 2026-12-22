@@ -147,31 +147,96 @@ def make_synthetic_dataset(root: Path, label: str = "synthetic_test", source_com
 
 
 class TestAnalyzeP1(unittest.TestCase):
-    def test_classify_telemetry_join_distinguishes_strict_overlap_from_proximity(self):
-        samples = [{"epoch_ms": 1000.0, "cpu": 40.0}]
-        # Strictly inside [950, 1050] -> confirmed overlap
-        r_strict = ap.classify_telemetry_join(samples, 950.0, 1050.0, "cpu")
-        self.assertEqual(r_strict["category"], "confirmed_overlap_gt_30")
-        self.assertTrue(r_strict["strict_flag"])
-        self.assertTrue(r_strict["padded_flag"])
+    def test_classify_telemetry_join_distinguishes_observed_low_high_and_unknown(self):
+        high = [{"epoch_ms": 1000.0, "cpu": 40.0}]
+        low = [{"epoch_ms": 1000.0, "cpu": 18.0}]
 
-        # Only in +/-1000 ms halo around [1500, 1550] -> proximity only
-        r_prox = ap.classify_telemetry_join(samples, 1500.0, 1550.0, "cpu")
-        self.assertEqual(r_prox["category"], "proximity_only_gt_30")
-        self.assertFalse(r_prox["strict_flag"])
-        self.assertTrue(r_prox["padded_flag"])
+        # Strictly inside [950, 1050] with cpu > 30 -> observed_high_gt_30
+        r_high = ap.classify_telemetry_join(high, 950.0, 1050.0, "cpu")
+        self.assertEqual(r_high["load_state"], "observed_high_gt_30")
+        self.assertEqual(r_high["category"], "observed_high_strict_overlap")
+        self.assertTrue(r_high["strict_flag"])
+        self.assertTrue(r_high["padded_flag"])
 
-        # Outside +/-1000 ms but within 5000 ms -> nearest_5s fallback
-        r_near = ap.classify_telemetry_join(samples, 3000.0, 3050.0, "cpu")
-        self.assertEqual(r_near["category"], "nearest_5s_gt_30")
+        # Strictly inside [950, 1050] with cpu <= 30 -> observed_low_le_30
+        r_low = ap.classify_telemetry_join(low, 950.0, 1050.0, "cpu")
+        self.assertEqual(r_low["load_state"], "observed_low_le_30")
+        self.assertEqual(r_low["category"], "observed_low_strict_overlap")
+        self.assertFalse(r_low["strict_flag"])
+        self.assertFalse(r_low["padded_flag"])
+
+        # Only in +/-1000 ms halo (even when <= 30%) -> unknown_no_internal_sample (never clean!)
+        r_prox_low = ap.classify_telemetry_join(low, 1500.0, 1550.0, "cpu")
+        self.assertEqual(r_prox_low["load_state"], "unknown_no_internal_sample")
+        self.assertEqual(r_prox_low["category"], "unknown_internal_padded_le_30")
+        self.assertFalse(r_prox_low["strict_flag"])
+        self.assertFalse(r_prox_low["padded_flag"])
+
+        # Only in +/-1000 ms halo with cpu > 30 -> unknown internal, proximity flagged
+        r_prox_hi = ap.classify_telemetry_join(high, 1500.0, 1550.0, "cpu")
+        self.assertEqual(r_prox_hi["load_state"], "unknown_no_internal_sample")
+        self.assertEqual(r_prox_hi["category"], "unknown_internal_proximity_gt_30")
+        self.assertFalse(r_prox_hi["strict_flag"])
+        self.assertTrue(r_prox_hi["padded_flag"])
+
+        # Outside +/-1000 ms but within 5000 ms -> unknown internal, nearest_5s fallback
+        r_near = ap.classify_telemetry_join(high, 3000.0, 3050.0, "cpu")
+        self.assertEqual(r_near["load_state"], "unknown_no_internal_sample")
+        self.assertEqual(r_near["category"], "unknown_internal_nearest_5s_gt_30")
         self.assertFalse(r_near["strict_flag"])
         self.assertTrue(r_near["padded_flag"])
 
-        # Beyond 5000 ms -> gap
-        r_gap = ap.classify_telemetry_join(samples, 10000.0, 10050.0, "cpu")
-        self.assertEqual(r_gap["category"], "gap")
+        # Beyond 5000 ms -> unknown internal, gap
+        r_gap = ap.classify_telemetry_join(high, 10000.0, 10050.0, "cpu")
+        self.assertEqual(r_gap["load_state"], "unknown_no_internal_sample")
+        self.assertEqual(r_gap["category"], "unknown_internal_gap")
         self.assertFalse(r_gap["strict_flag"])
         self.assertFalse(r_gap["padded_flag"])
+
+    def test_observed_low_only_marks_unsampled_configs_insufficient_and_differs_from_excl_high(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            make_synthetic_dataset(root)
+            _, analysis, md_txt = ap.analyze(root, n_boot=100, boot_seed=7)
+
+            # In synthetic fixture: rep=0 rustc_debug_g has observed_high (cpu=45),
+            # rep=1 has unknown internal (cpu=42 in +/-1000ms halo), rep=2 has observed_low (cpu=10),
+            # rep=3 has unknown internal. rattle_debug_cold has 0 observed_low rows -> insufficient_data.
+            eh_o1 = analysis["telemetry_sensitivity_excluding_confirmed_high_o1"][0]
+            ol_o1 = analysis["telemetry_sensitivity_observed_low_only_o1"][0]
+            ol_o2 = analysis["telemetry_sensitivity_observed_low_only_o2"][0]
+
+            self.assertEqual(eh_o1["n_rust_unknown_retained"], 2)
+            self.assertEqual(eh_o1["n_rattle_unknown_retained"], 4)
+            self.assertEqual(eh_o1["n_rust_retained"], 3)
+            self.assertEqual(ol_o1["n_rust_observed_low"], 1)
+            self.assertEqual(ol_o1["n_rattle_observed_low"], 0)
+            self.assertFalse(ol_o1["sufficient"])
+            self.assertEqual(ol_o1["verdict_observed_low"], "insufficient_data")
+            self.assertEqual(ol_o2["n_observed_low"], 0)
+            self.assertFalse(ol_o2["sufficient"])
+            self.assertEqual(ol_o2["verdict_observed_low"], "insufficient_data")
+            self.assertIn("insufficient_data", md_txt)
+            self.assertIn("unknown_no_internal_sample", md_txt)
+
+    def test_unrounded_borderline_verdict_distinguished_from_rounding(self):
+        # Unrounded upper bound 9.999545 is strictly < 10.0 (not_met), though 2dp/3dp round to 10.00/10.000
+        self.assertEqual(ap.verdict_o1(9.232485, 9.999545), "not_met")
+        self.assertEqual(ap.verdict_o1(round(9.232485, 2), round(9.999545, 2)), "inconclusive")
+        self.assertEqual(ap.verdict_o1(round(9.232485, 3), round(9.999545, 3)), "inconclusive")
+
+    def test_terminology_does_not_claim_padding_or_independence_preregistered(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            make_synthetic_dataset(root)
+            _, analysis, md_txt = ap.analyze(root, n_boot=100, boot_seed=7)
+            lower_md = md_txt.lower()
+            self.assertNotIn("preregistered +/-1000", lower_md)
+            self.assertNotIn("preregistered padded", lower_md)
+            self.assertNotIn("preregistered independent", lower_md)
+            self.assertIn("does not explicitly prescribe", lower_md)
+            self.assertIn("analysis choices", lower_md)
+            self.assertIn("protocol_note", analysis["bootstrap"])
 
     def test_paired_bootstrap_preserves_rep_pairing(self):
         # Perfectly correlated pairs: ratio is 2.0 on every single rep
@@ -199,10 +264,16 @@ class TestAnalyzeP1(unittest.TestCase):
             self.assertNotIn("\u2014", md_txt)
             self.assertNotIn("\u2014", csv_txt)
 
-            # Confirm rep=0 rustc_debug_g is strict-overlap >30% and rep=1 rustc_debug_g is proximity-only >30%
+            # Confirm rep=0 rustc_debug_g is observed_high, rep=1 is unknown (proximity >30%),
+            # rep=2 is observed_low (cpu=10 at t_base+100000), remaining 37 are unknown.
+            states = analysis["telemetry_run_span"]["narrow_load_states_measured"]
+            self.assertEqual(states.get("observed_high_gt_30"), 1)
+            self.assertEqual(states.get("observed_low_le_30"), 1)
+            self.assertEqual(states.get("unknown_no_internal_sample"), 38)
             cats = analysis["telemetry_run_span"]["narrow_join_categories_measured"]
-            self.assertEqual(cats.get("confirmed_overlap_gt_30"), 1)
-            self.assertEqual(cats.get("proximity_only_gt_30"), 1)
+            self.assertEqual(cats.get("observed_high_strict_overlap"), 1)
+            self.assertEqual(cats.get("observed_low_strict_overlap"), 1)
+            self.assertEqual(cats.get("unknown_internal_proximity_gt_30"), 1)
 
             # Confirm dynamic rattle_inc_dep > 100 ms reporting
             dep_gt = analysis["incremental_thresholds"]["rattle_inc_dep_configs_median_gt_100ms"]

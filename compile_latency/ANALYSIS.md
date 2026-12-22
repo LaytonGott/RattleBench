@@ -2,6 +2,10 @@
 
 Run label `official`, timestamp `2026-12-21T17:45:49.259526+00:00`, harness commit `371974f` (`371974ff0b5548d4a8e905d13cfae3e849bf5b56`), run seed `20261220`, power plan: `Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (High performance)`. Total rows: 2496 (2080 measured, 416 warmup; 0 failed checks; 208/208 configurations complete; affinity matches metadata: `True`). Toolchains: `rustc 1.100.1 (20ddd0171 2026-11-25)`, `cargo 1.100.1 (3acc79c0c 2026-11-05)`, Rattle SHA-256 `f33002fbf311d44a...`. Bootstrap: 5,000 resamples, 95% percentile CI, seed `20261221`.
 
+## Protocol vs. Analysis Choices
+
+PREREG.md specifies flagging rows that overlap host CPU above 30% (never dropping observations) and using 5,000-resample 95% bootstrap CIs. PREREG.md does not explicitly prescribe +/-1000 ms telemetry padding, the 5000 ms nearest-sample fallback, or independent vs. paired resampling. Those parameters are treated here as analysis choices and checked via sensitivity tables below.
+
 ## Summary Verdicts (16 Configurations: 4 Sizes x 2 Layouts x 2 Core Budgets)
 
 - O1 primary (`rustc_debug_g / rattle_debug_cold >= 10x`): {'inconclusive': 4, 'met': 4, 'not_met': 8}
@@ -12,12 +16,14 @@ Run label `official`, timestamp `2026-12-21T17:45:49.259526+00:00`, harness comm
 - `rattle_inc_body` individual runs (n=160): compiler trigger-to-`ok` 160/160 under 100 ms, 158/160 under 50 ms (max 59.79 ms); complete edit-to-binary 160/160 under 100 ms, 156/160 under 50 ms (max 67.78 ms).
 - `rattle_watch_body` individual runs (n=160): edit-to-binary 160/160 under 100 ms, 158/160 under 50 ms (max 59.66 ms).
 - `rattle_inc_dep` configurations with median > 100 ms: 3/16 ((50000, multi, 1c): 151.79 ms, (50000, single, 1c): 220.54 ms, (50000, single, 8c): 115.44 ms).
-- Preregistered telemetry flag (>30% Windows CPU, +/-1000 ms padded narrow window): 636/2496 total rows (572/2080 measured). Confirmed strict overlap (0 ms pad): 122/2496 total (110/2080 measured). Zero observations dropped.
-- Sensitivity verdict changes: padded >30% excluded O1=0/16, O2=0/16; strict-overlap >30% excluded O1=0/16, O2=0/16; paired resampling vs independent O1 primary=0/16, `rustc_debug_nog`=0/16, `cargo_dev_cold`=2/16.
+- Internal-window Windows CPU load states (narrow, measured n=2080): observed_low_le_30=514, observed_high_gt_30=110, unknown_no_internal_sample=1456. Missing internal telemetry is never classified as confirmed clean.
+- Padded-window analysis choice (>30% Windows CPU, +/-1000 ms): 636/2496 total rows (572/2080 measured) flagged. Zero observations dropped.
+- Sensitivity verdict changes vs. all-rows independent estimates: padded <=30% (retains unknown) O1=0/16, O2=0/16; excluding confirmed high only (retains unknown) O1=0/16, O2=0/16; paired resampling O1 primary=0/16, `rustc_debug_nog`=0/16, `cargo_dev_cold`=2/16.
+- Genuine strict-sample-only coverage (`observed_low_le_30` only, excluding unknown rows): O1 sufficient in 6/16 configs; O2 sufficient in 1/16 configs.
 
 ## O1: Cold Debug Build Ratios (Rust / Rattle)
 
-Preregistered independent 5,000-resample 95% percentile bootstrap CIs. All Rattle builds use `--unproved`.
+Independent 5,000-resample 95% percentile bootstrap CIs (analysis choice; paired sensitivity follows below). All Rattle builds use `--unproved`. Verdicts are evaluated from unrounded CI bounds.
 
 | Size | Layout | Cores | `rattle_debug_cold` (ms) | `rustc_debug_g` (ms) | Primary Ratio [95% CI] | Verdict | `rustc_debug_nog` Ratio [95% CI] | `cargo_dev_cold` Ratio [95% CI] |
 |---:|---|---:|---:|---:|---:|---|---:|---:|
@@ -101,22 +107,43 @@ Reports compiler trigger-to-`ok` (`rattle_inc_body` primary) separately from com
 | 50000 | single | 1 | 220.545 | 210.284-249.581 | 226.513 | 257.848 |
 | 50000 | single | 8 | 115.442 | 107.155-131.032 | 122.109 | 137.342 |
 
-## Telemetry Join Disclosure and Sensitivity Checks
+## Telemetry Coverage, Load States, and Sensitivity Checks
 
-Run span: 1619.7 s. Windows telemetry sampling gap: {'n_intervals': 1567, 'min_ms': 1019.0, 'median_ms': 1042.0, 'p90_ms': 1046.0, 'max_ms': 1139.0}. WSL2 telemetry sampling gap: {'n_intervals': 1626, 'min_ms': 1000.0, 'median_ms': 1001.0, 'p90_ms': 1004.0, 'max_ms': 1025.0}. Because Windows telemetry samples roughly once per second, short compiles often fall between two samples. The preregistered join pads each interval by +/-1000 ms (`nearest_5s` fallback only when no sample falls in the padded interval). That padded flag indicates temporal proximity to a >30% sample, not necessarily confirmed overlap. The strict-overlap (0 ms padding) classification below separates confirmed overlap from proximity-only rows.
+Run span: 1619.7 s. Windows telemetry sampling gap: {'n_intervals': 1567, 'min_ms': 1019.0, 'median_ms': 1042.0, 'p90_ms': 1046.0, 'max_ms': 1139.0}. WSL2 telemetry sampling gap: {'n_intervals': 1626, 'min_ms': 1000.0, 'median_ms': 1001.0, 'p90_ms': 1004.0, 'max_ms': 1025.0}. Because Windows telemetry samples roughly once per second, short compiles usually fall between samples. Every row is classified strictly by internal samples inside `[t0, t1]` into three mutually exclusive states: `observed_low_le_30` (>=1 internal sample, max <= 30%), `observed_high_gt_30` (>=1 internal sample, max > 30%), and `unknown_no_internal_sample` (0 internal samples). Unknown observations are never treated as confirmed clean.
 
-### Join Classification Counts
+### Internal-Window Load States
+
+| Window | State | All Rows | Measured Rows |
+|---|---|---:|---:|
+| narrow | `observed_low_le_30` | 624 | 514 |
+| narrow | `observed_high_gt_30` | 122 | 110 |
+| narrow | `unknown_no_internal_sample` | 1750 | 1456 |
+| outer | `observed_low_le_30` | 832 | 686 |
+| outer | `observed_high_gt_30` | 181 | 162 |
+| outer | `unknown_no_internal_sample` | 1483 | 1232 |
+
+### Key-Mode Narrow Internal Load States (Measured Rows)
+
+| Mode | `observed_low_le_30` | `observed_high_gt_30` | `unknown_no_internal_sample` |
+|---|---:|---:|---:|
+| `rattle_debug_cold` | 9 | 0 | 151 |
+| `rattle_inc_body` | 2 | 0 | 158 |
+| `rattle_inc_dep` | 3 | 1 | 156 |
+| `rattle_watch_body` | 1 | 1 | 158 |
+| `rustc_debug_g` | 68 | 15 | 77 |
+
+### Detailed Join Categories (Combining Internal State with Padded Analysis Choice)
 
 | Window | Category | All Rows | Measured Rows |
 |---|---|---:|---:|
-| narrow | `clean_padded_only` | 1341 | 1087 |
-| narrow | `clean_strict_overlap` | 519 | 421 |
-| narrow | `confirmed_overlap_gt_30` | 122 | 110 |
-| narrow | `proximity_only_gt_30` | 514 | 462 |
-| outer | `clean_padded_only` | 1144 | 926 |
-| outer | `clean_strict_overlap` | 685 | 559 |
-| outer | `confirmed_overlap_gt_30` | 181 | 162 |
-| outer | `proximity_only_gt_30` | 486 | 433 |
+| narrow | `observed_high_strict_overlap` | 122 | 110 |
+| narrow | `observed_low_strict_overlap` | 624 | 514 |
+| narrow | `unknown_internal_padded_le_30` | 1341 | 1087 |
+| narrow | `unknown_internal_proximity_gt_30` | 409 | 369 |
+| outer | `observed_high_strict_overlap` | 181 | 162 |
+| outer | `observed_low_strict_overlap` | 832 | 686 |
+| outer | `unknown_internal_padded_le_30` | 1144 | 926 |
+| outer | `unknown_internal_proximity_gt_30` | 339 | 306 |
 
 - Windows CPU total (%): {'n': 1558, 'min': 4.802, 'median': 21.459, 'mean': 21.849, 'p90': 31.408, 'max': 62.243}
 - Windows CPU perf (%): {'n': 1558, 'min': 122.387, 'median': 139.096, 'mean': 139.388, 'p90': 146.748, 'max': 151.647}
@@ -124,51 +151,53 @@ Run span: 1619.7 s. Windows telemetry sampling gap: {'n_intervals': 1567, 'min_m
 - WSL2 CPU total (%): {'n': 1616, 'min': 2.991, 'median': 4.203, 'mean': 4.81, 'p90': 6.367, 'max': 15.98}
 - WSL2 steal (%): {'n': 1616, 'min': 0.0, 'median': 0.0, 'mean': 0.0, 'p90': 0.0, 'max': 0.0}
 
-### O1 Sensitivity: Preregistered Padded Join (+/-1000 ms) vs Strict Overlap (0 ms Pad)
+### O1 Sensitivity: Three Telemetry Filtering Definitions
 
-| Size | Layout | Cores | All Ratio (Verdict) | Padded Clean n (R/Rt) | Padded Clean [95% CI] (Verdict) | Strict Clean n (R/Rt) | Strict Clean [95% CI] (Verdict) |
-|---:|---|---:|---:|---:|---:|---:|---:|
-| 1000 | multi | 1 | 6.41x (not_met) | 10/10 | 6.41x [6.15, 6.79] (not_met) | 10/10 | 6.41x [6.14, 6.77] (not_met) |
-| 1000 | multi | 8 | 5.88x (not_met) | 10/10 | 5.88x [5.64, 6.16] (not_met) | 10/10 | 5.88x [5.65, 6.16] (not_met) |
-| 1000 | single | 1 | 6.60x (not_met) | 8/8 | 6.62x [6.02, 6.86] (not_met) | 9/10 | 6.54x [6.08, 6.91] (not_met) |
-| 1000 | single | 8 | 5.78x (not_met) | 8/8 | 5.66x [5.30, 6.12] (not_met) | 10/10 | 5.78x [5.35, 6.27] (not_met) |
-| 5000 | multi | 1 | 8.49x (not_met) | 5/6 | 8.60x [8.20, 8.94] (not_met) | 10/10 | 8.49x [8.18, 8.89] (not_met) |
-| 5000 | multi | 8 | 7.97x (not_met) | 7/7 | 7.89x [7.42, 8.50] (not_met) | 10/10 | 7.97x [7.70, 8.50] (not_met) |
-| 5000 | single | 1 | 8.18x (not_met) | 6/7 | 8.14x [7.91, 8.83] (not_met) | 10/10 | 8.18x [7.95, 8.68] (not_met) |
-| 5000 | single | 8 | 8.71x (not_met) | 2/5 | 8.73x [8.25, 9.15] (not_met) | 8/10 | 8.63x [8.15, 9.18] (not_met) |
-| 20000 | multi | 1 | 9.81x (inconclusive) | 9/10 | 9.75x [9.12, 10.21] (inconclusive) | 10/10 | 9.81x [9.12, 10.27] (inconclusive) |
-| 20000 | multi | 8 | 13.69x (met) | 10/10 | 13.69x [12.83, 14.55] (met) | 10/10 | 13.69x [12.96, 14.55] (met) |
-| 20000 | single | 1 | 9.80x (inconclusive) | 6/9 | 9.78x [9.40, 10.55] (inconclusive) | 9/10 | 9.80x [9.57, 10.23] (inconclusive) |
-| 20000 | single | 8 | 16.95x (met) | 5/2 | 17.25x [16.58, 17.97] (met) | 6/10 | 16.95x [16.32, 17.48] (met) |
-| 50000 | multi | 1 | 10.40x (inconclusive) | 9/10 | 10.13x [9.70, 11.30] (inconclusive) | 9/10 | 10.13x [9.70, 11.35] (inconclusive) |
-| 50000 | multi | 8 | 17.84x (met) | 3/6 | 17.24x [16.24, 18.10] (met) | 6/10 | 17.84x [16.82, 18.48] (met) |
-| 50000 | single | 1 | 10.33x (inconclusive) | 10/10 | 10.33x [9.88, 10.85] (inconclusive) | 10/10 | 10.33x [9.88, 10.84] (inconclusive) |
-| 50000 | single | 8 | 21.79x (met) | 3/7 | 22.14x [20.50, 22.97] (met) | 8/10 | 21.79x [20.50, 22.80] (met) |
+Distinguishes (1) padded +/-1000 ms neighborhood <= 30% (retains unknown rows with quiet neighborhood), (2) excluding confirmed `observed_high_gt_30` only (explicitly retains unknown/unsampled rows), and (3) genuine strict-sample-only (`observed_low_le_30` only, marking n=0 configurations `insufficient_data`).
 
-### O2 Sensitivity (`rattle_inc_body`): Padded Join (+/-1000 ms) vs Strict Overlap (0 ms Pad)
+| Size | Layout | Cores | Padded n (R/Rt, unk R/Rt) | Padded [95% CI] (Verdict) | Excl. High n (R/Rt, unk R/Rt) | Excl. High [95% CI] (Verdict) | Obs. Low Only n (R/Rt) | Obs. Low Only [95% CI] (Verdict) |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1000 | multi | 1 | 10/10 (10/10) | 6.41x [6.15, 6.79] (not_met) | 10/10 (10/10) | 6.41x [6.14, 6.77] (not_met) | 0/0 | insufficient_data |
+| 1000 | multi | 8 | 10/10 (9/10) | 5.88x [5.64, 6.16] (not_met) | 10/10 (9/10) | 5.88x [5.65, 6.16] (not_met) | 1/0 | insufficient_data |
+| 1000 | single | 1 | 8/8 (7/8) | 6.62x [6.02, 6.86] (not_met) | 9/10 (8/10) | 6.54x [6.08, 6.91] (not_met) | 1/0 | insufficient_data |
+| 1000 | single | 8 | 8/8 (8/8) | 5.66x [5.30, 6.12] (not_met) | 10/10 (10/10) | 5.78x [5.35, 6.27] (not_met) | 0/0 | insufficient_data |
+| 5000 | multi | 1 | 5/6 (3/6) | 8.60x [8.20, 8.94] (not_met) | 10/10 (7/10) | 8.49x [8.18, 8.89] (not_met) | 3/0 | insufficient_data |
+| 5000 | multi | 8 | 7/7 (5/7) | 7.89x [7.42, 8.50] (not_met) | 10/10 (7/10) | 7.97x [7.70, 8.50] (not_met) | 3/0 | insufficient_data |
+| 5000 | single | 1 | 6/7 (4/7) | 8.14x [7.91, 8.83] (not_met) | 10/10 (7/10) | 8.18x [7.95, 8.68] (not_met) | 3/0 | insufficient_data |
+| 5000 | single | 8 | 2/5 (1/4) | 8.73x [8.25, 9.15] (not_met) | 8/10 (7/9) | 8.63x [8.15, 9.18] (not_met) | 1/1 | 8.22x [8.22, 8.22] (not_met) |
+| 20000 | multi | 1 | 9/10 (2/10) | 9.75x [9.12, 10.21] (inconclusive) | 10/10 (3/10) | 9.81x [9.12, 10.27] (inconclusive) | 7/0 | insufficient_data |
+| 20000 | multi | 8 | 10/10 (4/10) | 13.69x [12.83, 14.55] (met) | 10/10 (4/10) | 13.69x [12.96, 14.55] (met) | 6/0 | insufficient_data |
+| 20000 | single | 1 | 6/9 (4/9) | 9.78x [9.40, 10.55] (inconclusive) | 9/10 (5/10) | 9.80x [9.57, 10.23] (inconclusive) | 4/0 | insufficient_data |
+| 20000 | single | 8 | 5/2 (0/1) | 17.25x [16.58, 17.97] (met) | 6/10 (0/9) | 16.95x [16.32, 17.48] (met) | 6/1 | 17.17x [16.77, 17.71] (met) |
+| 50000 | multi | 1 | 9/10 (0/8) | 10.13x [9.70, 11.30] (inconclusive) | 9/10 (0/8) | 10.13x [9.70, 11.35] (inconclusive) | 9/2 | 9.45x [8.69, 11.05] (inconclusive) |
+| 50000 | multi | 8 | 3/6 (0/6) | 17.24x [16.24, 18.10] (met) | 6/10 (0/9) | 17.84x [16.82, 18.48] (met) | 6/1 | 14.59x [14.13, 14.88] (met) |
+| 50000 | single | 1 | 10/10 (0/8) | 10.33x [9.88, 10.85] (inconclusive) | 10/10 (0/8) | 10.33x [9.88, 10.84] (inconclusive) | 10/2 | 10.04x [9.52, 10.81] (inconclusive) |
+| 50000 | single | 8 | 3/7 (0/5) | 22.14x [20.50, 22.97] (met) | 8/10 (0/8) | 21.79x [20.50, 22.80] (met) | 8/2 | 21.86x [20.86, 23.10] (met) |
 
-| Size | Layout | Cores | All Median (Verdict) | Padded Clean n | Padded Clean [95% CI] (Verdict) | Strict Clean n | Strict Clean [95% CI] (Verdict) |
-|---:|---|---:|---:|---:|---:|---:|---:|
-| 1000 | multi | 1 | 1.48 ms (met) | 8 | 1.46 ms [1.44, 1.56] (met) | 10 | 1.48 ms [1.44, 1.54] (met) |
-| 1000 | multi | 8 | 1.66 ms (met) | 10 | 1.66 ms [1.57, 1.81] (met) | 10 | 1.66 ms [1.57, 1.81] (met) |
-| 1000 | single | 1 | 1.58 ms (met) | 8 | 1.60 ms [1.52, 1.66] (met) | 10 | 1.58 ms [1.52, 1.66] (met) |
-| 1000 | single | 8 | 1.80 ms (met) | 9 | 1.79 ms [1.66, 1.99] (met) | 10 | 1.80 ms [1.73, 1.92] (met) |
-| 5000 | multi | 1 | 3.47 ms (met) | 4 | 3.47 ms [3.31, 3.62] (met) | 10 | 3.47 ms [3.37, 3.58] (met) |
-| 5000 | multi | 8 | 4.01 ms (met) | 6 | 3.81 ms [3.54, 4.41] (met) | 10 | 4.01 ms [3.55, 4.22] (met) |
-| 5000 | single | 1 | 4.46 ms (met) | 8 | 4.53 ms [4.42, 4.81] (met) | 10 | 4.46 ms [4.34, 4.69] (met) |
-| 5000 | single | 8 | 4.94 ms (met) | 5 | 4.92 ms [4.73, 5.15] (met) | 10 | 4.94 ms [4.79, 5.15] (met) |
-| 20000 | multi | 1 | 11.35 ms (met) | 10 | 11.35 ms [11.28, 11.92] (met) | 10 | 11.35 ms [11.28, 11.92] (met) |
-| 20000 | multi | 8 | 11.37 ms (met) | 10 | 11.37 ms [11.16, 11.57] (met) | 10 | 11.37 ms [11.16, 11.57] (met) |
-| 20000 | single | 1 | 15.10 ms (met) | 9 | 15.10 ms [14.83, 15.87] (met) | 10 | 15.10 ms [14.93, 15.50] (met) |
-| 20000 | single | 8 | 16.89 ms (met) | 5 | 16.52 ms [15.97, 17.74] (met) | 10 | 16.89 ms [16.52, 17.40] (met) |
-| 50000 | multi | 1 | 28.04 ms (met) | 8 | 27.73 ms [26.93, 29.05] (met) | 10 | 28.04 ms [27.12, 30.72] (met) |
-| 50000 | multi | 8 | 27.91 ms (met) | 4 | 27.68 ms [26.35, 28.75] (met) | 10 | 27.91 ms [26.35, 28.71] (met) |
-| 50000 | single | 1 | 38.60 ms (met) | 10 | 38.60 ms [37.66, 42.59] (met) | 10 | 38.60 ms [37.66, 42.59] (met) |
-| 50000 | single | 8 | 42.73 ms (met) | 4 | 44.03 ms [42.66, 50.33] (met) | 10 | 42.73 ms [40.09, 43.95] (met) |
+### O2 Sensitivity (`rattle_inc_body`): Three Telemetry Filtering Definitions
+
+| Size | Layout | Cores | Padded n (unk) | Padded [95% CI] (Verdict) | Excl. High n (unk) | Excl. High [95% CI] (Verdict) | Obs. Low Only n | Obs. Low Only [95% CI] (Verdict) |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1000 | multi | 1 | 8 (8) | 1.46 ms [1.44, 1.56] (met) | 10 (10) | 1.48 ms [1.44, 1.54] (met) | 0 | insufficient_data |
+| 1000 | multi | 8 | 10 (10) | 1.66 ms [1.57, 1.81] (met) | 10 (10) | 1.66 ms [1.57, 1.81] (met) | 0 | insufficient_data |
+| 1000 | single | 1 | 8 (8) | 1.60 ms [1.52, 1.66] (met) | 10 (10) | 1.58 ms [1.52, 1.66] (met) | 0 | insufficient_data |
+| 1000 | single | 8 | 9 (9) | 1.79 ms [1.66, 1.99] (met) | 10 (10) | 1.80 ms [1.73, 1.92] (met) | 0 | insufficient_data |
+| 5000 | multi | 1 | 4 (4) | 3.47 ms [3.31, 3.62] (met) | 10 (10) | 3.47 ms [3.37, 3.58] (met) | 0 | insufficient_data |
+| 5000 | multi | 8 | 6 (6) | 3.81 ms [3.54, 4.41] (met) | 10 (10) | 4.01 ms [3.55, 4.22] (met) | 0 | insufficient_data |
+| 5000 | single | 1 | 8 (8) | 4.53 ms [4.42, 4.81] (met) | 10 (10) | 4.46 ms [4.34, 4.69] (met) | 0 | insufficient_data |
+| 5000 | single | 8 | 5 (5) | 4.92 ms [4.73, 5.15] (met) | 10 (10) | 4.94 ms [4.79, 5.15] (met) | 0 | insufficient_data |
+| 20000 | multi | 1 | 10 (10) | 11.35 ms [11.28, 11.92] (met) | 10 (10) | 11.35 ms [11.28, 11.92] (met) | 0 | insufficient_data |
+| 20000 | multi | 8 | 10 (10) | 11.37 ms [11.16, 11.57] (met) | 10 (10) | 11.37 ms [11.16, 11.57] (met) | 0 | insufficient_data |
+| 20000 | single | 1 | 9 (9) | 15.10 ms [14.83, 15.87] (met) | 10 (10) | 15.10 ms [14.93, 15.50] (met) | 0 | insufficient_data |
+| 20000 | single | 8 | 5 (5) | 16.52 ms [15.97, 17.74] (met) | 10 (10) | 16.89 ms [16.52, 17.40] (met) | 0 | insufficient_data |
+| 50000 | multi | 1 | 8 (8) | 27.73 ms [26.93, 29.05] (met) | 10 (10) | 28.04 ms [27.12, 30.72] (met) | 0 | insufficient_data |
+| 50000 | multi | 8 | 4 (4) | 27.68 ms [26.35, 28.75] (met) | 10 (10) | 27.91 ms [26.35, 28.71] (met) | 0 | insufficient_data |
+| 50000 | single | 1 | 10 (10) | 38.60 ms [37.66, 42.59] (met) | 10 (10) | 38.60 ms [37.66, 42.59] (met) | 0 | insufficient_data |
+| 50000 | single | 8 | 4 (2) | 44.03 ms [42.66, 50.33] (met) | 10 (8) | 42.73 ms [40.09, 43.95] (met) | 2 | 46.49 ms [42.66, 50.33] (met) |
 
 ## Paired-Resampling Bootstrap Sensitivity
 
-Because modes execute in shuffled order within each `(size, layout, cores, rep)` round, this sensitivity check resamples repetition index `rep` jointly across numerator and denominator (5,000 resamples, seed `20261223`). It does not replace the preregistered independent-resampling verdicts above.
+Because modes execute in shuffled order within each `(size, layout, cores, rep)` round, this sensitivity check resamples repetition index `rep` jointly across numerator and denominator (5,000 resamples, seed `20261223`). Independent vs. paired resampling is an analysis choice; PREREG.md specifies 5,000-resample 95% bootstrap CIs without prescribing one scheme over the other.
 
 | Size | Layout | Cores | Indep Primary [95% CI] | Paired Primary [95% CI] | Changed | Indep `no -g` [95% CI] | Paired `no -g` [95% CI] | Paired `cargo` [95% CI] | Paired `-g` minus `no -g` (ms) |
 |---:|---|---:|---:|---:|---|---:|---:|---:|---:|
@@ -188,6 +217,26 @@ Because modes execute in shuffled order within each `(size, layout, cores, rep)`
 | 50000 | multi | 8 | 17.84x [16.85, 18.52] | 17.84x [16.87, 18.73] | False | 16.22x [15.30, 16.89] | 16.22x [15.32, 16.95] | 23.06x [21.61, 23.92] | +130.07 [+88.56, +170.01] |
 | 50000 | single | 1 | 10.33x [9.90, 10.84] | 10.33x [9.75, 10.91] | False | 8.27x [7.75, 8.63] | 8.27x [7.57, 8.69] | 13.30x [12.60, 13.82] | +366.61 [+341.36, +421.62] |
 | 50000 | single | 8 | 21.79x [20.61, 22.86] | 21.79x [20.74, 22.30] | False | 17.10x [16.12, 17.79] | 17.10x [16.12, 17.88] | 24.11x [22.84, 25.21] | +410.80 [+346.33, +462.29] |
+
+## Borderline Unrounded CI Verification
+
+Lists every O1 CI bound within 0.25 of 10.0 and every O2 CI bound within 10 ms of 100.0 ms, evaluated strictly on unrounded floats (display rounding can mask which side of a decision boundary a bound falls on).
+
+| Objective | Size | Layout | Cores | Series | Point (6dp) | CI Lower (6dp) | CI Upper (6dp) | Unrounded Verdict | 2dp Rounded Verdict | Rounding Differs |
+|---|---:|---|---:|---|---:|---:|---:|---|---|---|
+| O1 | 1000 | multi | 1 | `indep_cargo_dev_cold` | 9.512776 | 9.111635 | 10.105054 | inconclusive | inconclusive | False |
+| O1 | 1000 | multi | 1 | `paired_cargo_dev_cold` | 9.512776 | 9.271058 | 9.894039 | not_met | not_met | False |
+| O1 | 1000 | single | 1 | `indep_cargo_dev_cold` | 9.733773 | 9.126487 | 10.147370 | inconclusive | inconclusive | False |
+| O1 | 1000 | single | 1 | `paired_cargo_dev_cold` | 9.733773 | 9.232485 | 9.999545 | not_met | inconclusive | True |
+| O1 | 5000 | single | 8 | `indep_cargo_dev_cold` | 10.613903 | 9.939478 | 11.201099 | inconclusive | inconclusive | False |
+| O1 | 5000 | single | 8 | `paired_cargo_dev_cold` | 10.613903 | 9.926574 | 11.138178 | inconclusive | inconclusive | False |
+| O1 | 20000 | multi | 1 | `paired_rustc_debug_g` | 9.806152 | 9.043706 | 10.227132 | inconclusive | inconclusive | False |
+| O1 | 20000 | single | 1 | `indep_rustc_debug_g` | 9.796663 | 9.555794 | 10.241075 | inconclusive | inconclusive | False |
+| O1 | 20000 | single | 1 | `paired_rustc_debug_g` | 9.796663 | 9.577132 | 10.211029 | inconclusive | inconclusive | False |
+| O1 | 50000 | multi | 1 | `indep_rustc_debug_g` | 10.401922 | 9.767985 | 11.405433 | inconclusive | inconclusive | False |
+| O1 | 50000 | multi | 1 | `paired_rustc_debug_g` | 10.401922 | 9.882343 | 11.348482 | inconclusive | inconclusive | False |
+| O1 | 50000 | single | 1 | `indep_rustc_debug_g` | 10.332198 | 9.900656 | 10.841408 | inconclusive | inconclusive | False |
+| O1 | 50000 | single | 1 | `paired_rustc_debug_g` | 10.332198 | 9.750253 | 10.907770 | inconclusive | inconclusive | False |
 
 ## Scope, Edit Definitions, and Resource-Accounting Notes
 
