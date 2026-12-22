@@ -138,6 +138,8 @@ class TestStaticSupplyChainAndDocs(unittest.TestCase):
             self.assertIn("--allow-custom-rattle", txt)
 
         self.assertIn("SECURITY.md", readme)
+        self.assertIn("antt && rustup target add x86_64-unknown-linux-musl", repro)
+        self.assertIn("nightly-2026-08-15", repro)
         self.assertIn("rattle/rattle && ./bootstrap.sh", repro)
         self.assertIn("x86_64-unknown-linux-musl", repro)
         self.assertIn(".cache/bazelisk", repro)
@@ -776,9 +778,11 @@ cp "$src" "$out"
             env5 = make_env(c5)
             res_src = run_setup(env5, "--skip-rattle-binaries")
             self.assertEqual(res_src.returncode, 0, msg=res_src.stderr + res_src.stdout)
-            self.assertIn("rustup target add x86_64-unknown-linux-musl", res_src.stdout)
+            self.assertIn('/antt" && rustup target add x86_64-unknown-linux-musl)', res_src.stdout)
+            self.assertIn("nightly-2026-08-15", res_src.stdout)
             self.assertIn('/rattle" && ./bootstrap.sh', res_src.stdout)
             self.assertIn("--output_groups=code", res_src.stdout)
+            self.assertIn("--define checked=off", res_src.stdout)
             self.assertIn("--allow-custom-rattle", res_src.stdout)
             self.assertTrue((c5 / "tools" / "bazel" / "9.3.1" / "bazel").is_file())
 

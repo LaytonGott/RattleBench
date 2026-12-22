@@ -38,21 +38,27 @@ This script:
    All three binary targets are preflighted before any target is modified (preventing mixed sets). Existing binaries with a different SHA-256 are never overwritten unless `--replace-binaries` is passed (which saves a timestamped `.bak` copy under `~/rattle-isolated/backups/` first, keeping the Git checkout clean). Extracted `notices` and `checked` directories carry hash stamps so partial extractions are rejected.
 5. Builds Rattle's standard library code artifacts (`.rti`/`.rts`/`.rtb`) once with the verified Bazel binary by absolute path (`$TOOLS_DIR/bazel/9.3.1/bazel build --define checked=take --output_groups=code //library/{core,os,access,heap,global,alloc,std}`), then calls `shutdown`.
 
-Verification note: Installer guard behavior, full offline install, repeat install, v1.0.0 upgrade, and failure recovery are covered offline by `tests/test_security_hardening.py` (using stubbed `curl`/`rustc`/`go`/fake `bazel`, synthetic tarballs, and a local Git repo in a temporary `HOME`). A full clean-machine online download and Bazel bootstrap via the hardened v1.0.1 `scripts/setup_wsl.sh` has not yet been re-run on a fresh VM.
+Verification note: Installer guard behavior, full offline install, repeat install, v1.0.0 upgrade, and failure recovery are covered offline by `tests/test_security_hardening.py` (using stubbed `curl`/`rustc`/`go`/fake `bazel`, synthetic tarballs, and a local Git repo in a temporary `HOME`). The `--skip-rattle-binaries` path (official `rustup-init`, Rust `1.100.1`, Go `1.27.5`, Bazel `9.3.1`, and pinned Rattle clone, plus repeat install, tampered-cache refusal, and stale `.partial` recovery) was also exercised online inside an isolated temporary `HOME` on WSL2. A full clean-VM install including the Bazel stdlib build has not yet been executed.
 
 Provenance note: `suryarajendhran/rattle-builds` binaries are described by the builder as unmodified and reproducible, have no GitHub/SLSA attestations, and have not been independently verified by RattleBench. Both upstream Rattle and this build are unaudited research previews placed in `~/rattle-isolated/` (a separate directory, not a security sandbox).
 
 ### Building Rattle from Source (Option A)
 
-To avoid third-party compiler binaries (4 to 6 hours, 32 GiB RAM):
+To avoid third-party compiler binaries, follow the upstream `anthropics/rattle@3237c1496` source-build sequence (requires x86-64 Linux with AVX2, Bash >= 4.4, GNU coreutils >= 8.31, `gcc`, `rustup`, network access, `../x86-model` which is included in the clone, 12 cores, 32 GiB RAM, and ~10 GB free disk; ~4 to 6 hours for bootstrap, ~5 minutes on 12 cores for stdlib proofs, ~100 GB if running upstream tests):
 
 ```bash
 bash scripts/setup_wsl.sh --skip-rattle-binaries --yes
-rustup target add x86_64-unknown-linux-musl
+(cd ~/rattle-isolated/rattle/antt && rustup target add x86_64-unknown-linux-musl)
 cd ~/rattle-isolated/rattle/rattle && ./bootstrap.sh
 cd ~/rattle-isolated/rattle/rattle && ~/.rattlebench-tools/bazel/9.3.1/bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std}
 ~/.rattlebench-tools/bazel/9.3.1/bazel shutdown || true
 ```
+
+Notes on the upstream sequence:
+
+- `antt/rust-toolchain.toml` pins `channel = "nightly-2026-08-15"` (`profile = "minimal"`, components `clippy` and `rustfmt`). Running `rustup target add x86_64-unknown-linux-musl` inside `antt/` installs the musl target on `nightly-2026-08-15`, not on the default `1.100.1` benchmark toolchain; `rattle/bootstrap/steps.sh` invokes `cargo` via `env -C ../antt` for both `build_antt` and `build_image`.
+- `rustup` fetches `nightly-2026-08-15` (and its musl target) using `rustup`'s own verification, not a hash embedded in RattleBench. Upstream `rattle/MODULE.bazel` separately pins `2026-08-15` hashes for Bazel's `rules_rust`, which does not cover `rustup` or `musl`.
+- `rattle/bazel/checked.bzl` defaults `checked` to `off` (and `rattle/.bazelrc` does not override it), so omitting `--define checked=take` checks the logic and stdlib proofs without `checked.tar.gz`.
 
 Then run benchmarks with `--allow-custom-rattle` (an unmatched SHA-256 is expected when a source build is not bit-identical to the unofficial release; the actual hash is recorded and labeled custom):
 

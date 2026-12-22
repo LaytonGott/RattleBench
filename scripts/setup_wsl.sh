@@ -426,9 +426,13 @@ if [ "$SKIP_RATTLE_BINARIES" -eq 1 ]; then
     Verified Bazel ${BAZEL_VERSION} installed at: $BAZEL_BIN
 
 Next steps to build Rattle from source (no third-party compiler binaries):
-  1. rustup target add x86_64-unknown-linux-musl
-  2. cd "$RATTLE_CHECKOUT/rattle" && ./bootstrap.sh   # 4 to 6 hours, 32 GiB RAM
+  1. (cd "$RATTLE_CHECKOUT/antt" && rustup target add x86_64-unknown-linux-musl)
+     # Selects antt/rust-toolchain.toml (nightly-2026-08-15, fetched via rustup verification,
+     # NOT the default 1.100.1 benchmark toolchain).
+  2. cd "$RATTLE_CHECKOUT/rattle" && ./bootstrap.sh   # 4 to 6 hours on 12 cores, 32 GiB RAM, ~10 GB disk
+     # Requires Bash >= 4.4, GNU coreutils >= 8.31, gcc, network access, and ../x86-model (in clone).
   3. cd "$RATTLE_CHECKOUT/rattle" && "$BAZEL_BIN" build --output_groups=code //library/{core,os,access,heap,global,alloc,std}
+     # Defaults to --define checked=off (checks logic and stdlib proofs; no checked.tar.gz needed).
   4. "$BAZEL_BIN" shutdown || true
   5. Run benchmarks with --allow-custom-rattle (expected if hash differs from unofficial release):
        python3 run_benchmarks.py --allow-custom-rattle --reps 15 --warmups 3 --compile-reps 5 --cpu 0

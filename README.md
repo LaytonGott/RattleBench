@@ -68,8 +68,8 @@ Run a new local benchmark (Linux/WSL2, x86-64-v3):
 ```bash
 # Option A: pinned official toolchains + pinned Rattle source checkout (build Rattle yourself)
 bash scripts/setup_wsl.sh --skip-rattle-binaries --yes
-# Then follow the full source-build steps in REPRODUCIBILITY.md (musl target,
-# rattle/bootstrap.sh, Bazel stdlib build) and pass --allow-custom-rattle when running.
+# Then follow the full source-build steps in REPRODUCIBILITY.md (antt/ nightly-2026-08-15
+# musl target, rattle/bootstrap.sh, Bazel stdlib build) and pass --allow-custom-rattle.
 
 # Option B: explicit opt-in to unofficial prebuilt Rattle binaries (see SECURITY.md)
 bash scripts/setup_wsl.sh --allow-unofficial-rattle-binaries --yes
