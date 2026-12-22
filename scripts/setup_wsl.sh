@@ -257,11 +257,10 @@ install_binary_safe() {
 check_checkout_clean() {
   local checkout="$1"
   local unexpected=""
-  local line path
+  local line
   while IFS= read -r line; do
     [ -z "$line" ] && continue
     # porcelain -uall format: "XY path"
-    path="${line:3}"
     case "$line" in
       "?? antt/bin/antt"|"?? antt/bin/antt-core")
         # Known installer outputs under upstream's unignored antt/bin/
