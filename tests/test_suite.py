@@ -1093,6 +1093,14 @@ class TestReproAuditFixes(unittest.TestCase):
                 "--staging-dir", str(stage_dir),
             ]
             with mock.patch.object(sys, "argv", argv), mock.patch.object(
+                rb,
+                "verify_rattle_provenance",
+                return_value={
+                    "rattle_sha256": rb.KNOWN_RATTLE_SHA256,
+                    "rattle_is_known_release": True,
+                    "stdlib_rti_sha256": {},
+                },
+            ), mock.patch.object(
                 rb, "build_rss_wrapper", side_effect=KeyboardInterrupt("sigint")
             ):
                 with self.assertRaises(SystemExit) as cm:

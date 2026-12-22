@@ -36,6 +36,22 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _make_isolated_sys_bin(dest: Path) -> Path:
+    """Create a sys_bin mirroring /usr/bin and /bin without host toolchains or curl."""
+    excluded = {"go", "gofmt", "rustc", "cargo", "rustup", "bazel", "bazelisk", "curl"}
+    dest.mkdir(parents=True, exist_ok=True)
+    for src_dir in (Path("/usr/bin"), Path("/bin")):
+        if not src_dir.is_dir():
+            continue
+        for entry in src_dir.iterdir():
+            if entry.name in excluded:
+                continue
+            link = dest / entry.name
+            if not link.exists() and not link.is_symlink():
+                link.symlink_to(entry)
+    return dest
+
+
 def _make_tar_gz(dest: Path, files: dict[str, tuple[bytes, int]]) -> str:
     """Create a deterministic tar.gz with (content, mode) entries and return its SHA-256."""
     with tarfile.open(dest, "w:gz") as tf:
@@ -389,9 +405,12 @@ printf 'tampered' > "$out"
             )
             os.chmod(fake_curl, 0o755)
 
+            sys_bin = _make_isolated_sys_bin(td_p / "sys_bin")
             base_env = {
-                "PATH": f"{stub_bin}:/usr/bin:/bin",
+                "PATH": f"{stub_bin}:{sys_bin}",
                 "HOME": str(home),
+                "CARGO_HOME": str(home / ".cargo"),
+                "RUSTUP_HOME": str(home / ".rustup"),
                 "RATTLEBENCH_TOOLS_DIR": str(tools),
                 "RATTLEBENCH_RATTLE_DIR": str(iso),
             }
@@ -604,12 +623,16 @@ cp "$src" "$out"
             fixture_setup = td_p / "setup_fixture.sh"
             fixture_setup.write_text(setup_src, encoding="utf-8")
 
+            sys_bin = _make_isolated_sys_bin(td_p / "sys_bin")
+
             def make_env(case_dir: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
                 home = case_dir / "home"
                 home.mkdir(parents=True, exist_ok=True)
                 env = {
-                    "PATH": f"{stub_bin}:/usr/bin:/bin",
+                    "PATH": f"{stub_bin}:{sys_bin}",
                     "HOME": str(home),
+                    "CARGO_HOME": str(home / ".cargo"),
+                    "RUSTUP_HOME": str(home / ".rustup"),
                     "RATTLEBENCH_TOOLS_DIR": str(case_dir / "tools"),
                     "RATTLEBENCH_RATTLE_DIR": str(case_dir / "iso"),
                 }
