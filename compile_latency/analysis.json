@@ -5,6 +5,7 @@
   "source_commit": "371974ff0b5548d4a8e905d13cfae3e849bf5b56",
   "run_seed": 20261220,
   "power_scheme": "Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (High performance)",
+  "telemetry_available": true,
   "toolchains": {
     "rustc_version": "rustc 1.100.1 (20ddd0171 2026-11-25)",
     "cargo_version": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
@@ -85,7 +86,7 @@
     "sensitivity_streams": {
       "excluding_confirmed_high_seed": 20261222,
       "paired_resampling_seed": 20261223,
-      "observed_low_only_seed": 20261224,
+      "observed_low_only_note": "descriptive_only_no_ci_or_verdict",
       "paired_method": "jointly resample repetition index rep within each (size, layout, cores) configuration"
     }
   },
@@ -98,6 +99,8 @@
     "expected_n_configs": 208,
     "cfg_counts_ok": true,
     "warm_counts_ok": true,
+    "rep_ids_ok": true,
+    "checksums_ok": true,
     "failed_rows": 0,
     "cpus_seen": [
       [
@@ -133,6 +136,7 @@
     "wsl2": "WSL2 virtualizes topology and hides physical P/E-core placement, cpufreq governors, and hardware PMU counters."
   },
   "telemetry_run_span": {
+    "status": "available",
     "duration_s": 1619.7,
     "host_load_threshold_pct": 30.0,
     "join_pad_ms": 1000.0,
@@ -5384,14 +5388,9 @@
       "cores": 1,
       "n_rust_observed_low": 0,
       "n_rattle_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
+      "point_estimate_available": false,
       "ratio_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 1000,
@@ -5399,14 +5398,9 @@
       "cores": 8,
       "n_rust_observed_low": 1,
       "n_rattle_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
+      "point_estimate_available": false,
       "ratio_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 1000,
@@ -5414,14 +5408,9 @@
       "cores": 1,
       "n_rust_observed_low": 1,
       "n_rattle_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
+      "point_estimate_available": false,
       "ratio_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 1000,
@@ -5429,14 +5418,9 @@
       "cores": 8,
       "n_rust_observed_low": 0,
       "n_rattle_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
+      "point_estimate_available": false,
       "ratio_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 5000,
@@ -5444,14 +5428,9 @@
       "cores": 1,
       "n_rust_observed_low": 3,
       "n_rattle_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
+      "point_estimate_available": false,
       "ratio_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 5000,
@@ -5459,14 +5438,9 @@
       "cores": 8,
       "n_rust_observed_low": 3,
       "n_rattle_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
+      "point_estimate_available": false,
       "ratio_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 5000,
@@ -5474,14 +5448,9 @@
       "cores": 1,
       "n_rust_observed_low": 3,
       "n_rattle_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
+      "point_estimate_available": false,
       "ratio_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 5000,
@@ -5489,14 +5458,9 @@
       "cores": 8,
       "n_rust_observed_low": 1,
       "n_rattle_observed_low": 1,
-      "sufficient": true,
-      "small_sample": true,
+      "point_estimate_available": true,
       "ratio_observed_low": 8.224,
-      "ci95_observed_low": [
-        8.224,
-        8.224
-      ],
-      "verdict_observed_low": "not_met"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 20000,
@@ -5504,14 +5468,9 @@
       "cores": 1,
       "n_rust_observed_low": 7,
       "n_rattle_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
+      "point_estimate_available": false,
       "ratio_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 20000,
@@ -5519,14 +5478,9 @@
       "cores": 8,
       "n_rust_observed_low": 6,
       "n_rattle_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
+      "point_estimate_available": false,
       "ratio_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 20000,
@@ -5534,14 +5488,9 @@
       "cores": 1,
       "n_rust_observed_low": 4,
       "n_rattle_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
+      "point_estimate_available": false,
       "ratio_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 20000,
@@ -5549,14 +5498,9 @@
       "cores": 8,
       "n_rust_observed_low": 6,
       "n_rattle_observed_low": 1,
-      "sufficient": true,
-      "small_sample": true,
+      "point_estimate_available": true,
       "ratio_observed_low": 17.172,
-      "ci95_observed_low": [
-        16.771,
-        17.706
-      ],
-      "verdict_observed_low": "met"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 50000,
@@ -5564,14 +5508,9 @@
       "cores": 1,
       "n_rust_observed_low": 9,
       "n_rattle_observed_low": 2,
-      "sufficient": true,
-      "small_sample": false,
+      "point_estimate_available": true,
       "ratio_observed_low": 9.449,
-      "ci95_observed_low": [
-        8.692,
-        11.052
-      ],
-      "verdict_observed_low": "inconclusive"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 50000,
@@ -5579,14 +5518,9 @@
       "cores": 8,
       "n_rust_observed_low": 6,
       "n_rattle_observed_low": 1,
-      "sufficient": true,
-      "small_sample": true,
+      "point_estimate_available": true,
       "ratio_observed_low": 14.591,
-      "ci95_observed_low": [
-        14.132,
-        14.878
-      ],
-      "verdict_observed_low": "met"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 50000,
@@ -5594,14 +5528,9 @@
       "cores": 1,
       "n_rust_observed_low": 10,
       "n_rattle_observed_low": 2,
-      "sufficient": true,
-      "small_sample": false,
+      "point_estimate_available": true,
       "ratio_observed_low": 10.036,
-      "ci95_observed_low": [
-        9.516,
-        10.809
-      ],
-      "verdict_observed_low": "inconclusive"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 50000,
@@ -5609,14 +5538,9 @@
       "cores": 8,
       "n_rust_observed_low": 8,
       "n_rattle_observed_low": 2,
-      "sufficient": true,
-      "small_sample": false,
+      "point_estimate_available": true,
       "ratio_observed_low": 21.86,
-      "ci95_observed_low": [
-        20.862,
-        23.098
-      ],
-      "verdict_observed_low": "met"
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     }
   ],
   "telemetry_sensitivity_observed_low_only_o2": [
@@ -5625,224 +5549,144 @@
       "layout": "multi",
       "cores": 1,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 1000,
       "layout": "multi",
       "cores": 8,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 1000,
       "layout": "single",
       "cores": 1,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 1000,
       "layout": "single",
       "cores": 8,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 5000,
       "layout": "multi",
       "cores": 1,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 5000,
       "layout": "multi",
       "cores": 8,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 5000,
       "layout": "single",
       "cores": 1,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 5000,
       "layout": "single",
       "cores": 8,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 20000,
       "layout": "multi",
       "cores": 1,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 20000,
       "layout": "multi",
       "cores": 8,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 20000,
       "layout": "single",
       "cores": 1,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 20000,
       "layout": "single",
       "cores": 8,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 50000,
       "layout": "multi",
       "cores": 1,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 50000,
       "layout": "multi",
       "cores": 8,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 50000,
       "layout": "single",
       "cores": 1,
       "n_observed_low": 0,
-      "sufficient": false,
-      "small_sample": true,
-      "median_observed_low": null,
-      "ci95_observed_low": [
-        null,
-        null
-      ],
-      "verdict_observed_low": "insufficient_data"
+      "point_estimate_available": false,
+      "median_observed_low_ms": null,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     },
     {
       "size": 50000,
       "layout": "single",
       "cores": 8,
       "n_observed_low": 2,
-      "sufficient": true,
-      "small_sample": false,
-      "median_observed_low": 46.492,
-      "ci95_observed_low": [
-        42.658,
-        50.325
-      ],
-      "verdict_observed_low": "met"
+      "point_estimate_available": true,
+      "median_observed_low_ms": 46.492,
+      "reporting_scope": "descriptive_only_no_ci_or_verdict"
     }
   ],
   "paired_resampling_sensitivity_o1": [

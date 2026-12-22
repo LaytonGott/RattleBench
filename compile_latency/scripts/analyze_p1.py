@@ -4,8 +4,8 @@
 Reads canonical archive layout under <data-dir>:
   - raw/results.csv
   - raw/env_meta.json
-  - telemetry/run_win.csv
-  - telemetry/run_wsl.csv
+  - telemetry/run_win.csv (optional pair with run_wsl.csv)
+  - telemetry/run_wsl.csv (optional pair with run_win.csv)
   - logs/preflight.json (optional)
 
 Produces or verifies (read-only with --check):
@@ -19,21 +19,27 @@ Protocol vs. analysis choices:
   explicitly prescribe +/-1,000 ms padding, a 5,000 ms fallback, or independent
   vs. paired resampling; those are documented as analysis choices.
 
-Telemetry load-state classification:
-  Every row is assigned one of three mutually exclusive internal-window states
-  using samples strictly inside [start_epoch_ms, end_epoch_ms]:
-    - observed_low_le_30: >=1 internal sample, max <= 30%
-    - observed_high_gt_30: >=1 internal sample, max > 30%
-    - unknown_no_internal_sample: 0 internal samples (never labeled clean)
+Telemetry handling:
+  - When both telemetry CSVs are absent, analysis proceeds with telemetry
+    marked unavailable and dependent sensitivity sections omitted. Reference
+    telemetry is never substituted.
+  - When only one telemetry CSV is present, or when either file is empty,
+    missing required columns, or contains malformed/non-finite values, analysis
+    fails with ValueError.
+  - When telemetry is present, every row is assigned one mutually exclusive
+    internal-window state using samples strictly inside
+    [start_epoch_ms, end_epoch_ms]:
+      * observed_low_le_30: >=1 internal sample, max <= 30%
+      * observed_high_gt_30: >=1 internal sample, max > 30%
+      * unknown_no_internal_sample: 0 internal samples (never labeled clean)
 
-Three distinct sensitivity analyses are reported without altering primary
-estimates:
+Telemetry sensitivity views (when telemetry is available):
   1. padded_le_30_or_unknown (+/-1,000 ms padded neighborhood <= 30%; retains
      unknown_no_internal_sample rows whose neighborhood stayed <= 30%)
   2. excluding_confirmed_high_retains_unknown (excludes only
      observed_high_gt_30; retains both observed_low_le_30 and unknown rows)
-  3. observed_low_only (genuine strict-sample-only: retains ONLY
-     observed_low_le_30 rows; marks n=0 configurations as insufficient_data)
+  3. observed_low_only (descriptive only: reports sample counts and point
+     estimates where available; suppresses inferential CIs and verdicts)
 """
 from __future__ import annotations
 
@@ -61,6 +67,7 @@ PAD_MS = 1000.0
 FALLBACK_MS = 5000.0
 O1_BORDERLINE_TOL = 0.25
 O2_BORDERLINE_TOL_MS = 10.0
+OUTPUT_FILENAMES = ("results_with_telemetry.csv", "analysis.json", "ANALYSIS.md")
 
 REQUIRED_CSV_FIELDS = (
     "start_epoch_ms",
@@ -83,7 +90,10 @@ REQUIRED_CSV_FIELDS = (
     "resource_scope",
     "max_rss_kb",
     "exit_code",
+    "bin_sha256",
     "run_check",
+    "expected_checksum",
+    "actual_checksum",
     "actual_lines",
 )
 
@@ -244,6 +254,22 @@ def boot_paired_diff_of_medians_ci(
     return point, percentile(boots, alpha / 2), percentile(boots, 1.0 - alpha / 2), n
 
 
+def _parse_finite_float(raw: str | None, field: str, path: Path, row_idx: int) -> float:
+    if raw is None or raw.strip() == "":
+        raise ValueError(f"Telemetry file {path} row {row_idx} missing value for '{field}'")
+    try:
+        val = float(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"Telemetry file {path} row {row_idx} has non-numeric value {raw!r} for '{field}'"
+        ) from exc
+    if not math.isfinite(val):
+        raise ValueError(
+            f"Telemetry file {path} row {row_idx} has non-finite value {raw!r} for '{field}'"
+        )
+    return val
+
+
 def load_telemetry(path: Path, cols: dict[str, str]) -> list[dict]:
     rows = []
     with path.open(encoding="utf-8-sig") as f:
@@ -253,19 +279,24 @@ def load_telemetry(path: Path, cols: dict[str, str]) -> list[dict]:
         for col in ["epoch_ms", *cols.values()]:
             if col not in reader.fieldnames:
                 raise ValueError(f"Telemetry file {path} missing required column '{col}'")
-        for r in reader:
-            try:
-                em = float(r["epoch_ms"])
-            except (TypeError, ValueError):
-                continue
-            item: dict[str, float | None] = {"epoch_ms": em}
+        for row_idx, r in enumerate(reader, start=1):
+            em = _parse_finite_float(r.get("epoch_ms"), "epoch_ms", path, row_idx)
+            if em <= 0:
+                raise ValueError(
+                    f"Telemetry file {path} row {row_idx} has non-positive epoch_ms={em}"
+                )
+            item: dict[str, float] = {"epoch_ms": em}
             for dst, src in cols.items():
-                try:
-                    item[dst] = float(r[src])
-                except (TypeError, ValueError):
-                    item[dst] = None
+                val = _parse_finite_float(r.get(src), src, path, row_idx)
+                if val < 0:
+                    raise ValueError(
+                        f"Telemetry file {path} row {row_idx} has negative value {val} for '{src}'"
+                    )
+                item[dst] = val
             rows.append(item)
-    rows.sort(key=lambda x: x["epoch_ms"])  # type: ignore[arg-type]
+    if not rows:
+        raise ValueError(f"Telemetry file contains zero data rows: {path}")
+    rows.sort(key=lambda x: x["epoch_ms"])
     return rows
 
 
@@ -415,9 +446,19 @@ def summarize_gaps_ms(samples: list[dict]) -> dict | None:
     }
 
 
+def _parse_strict_int(raw: str | None, field: str, row_idx: int) -> int:
+    if raw is None or raw.strip() == "":
+        raise ValueError(f"Row {row_idx} missing integer field '{field}'")
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ValueError(f"Row {row_idx} has invalid integer {raw!r} for '{field}'") from exc
+
+
 def load_and_validate_inputs(
     data_dir: Path,
-) -> tuple[dict, list[dict], list[dict], list[dict], dict]:
+    require_telemetry: bool = False,
+) -> tuple[dict, list[dict], list[dict] | None, list[dict] | None, dict]:
     raw_dir = data_dir / "raw"
     tel_dir = data_dir / "telemetry"
     meta_path = raw_dir / "env_meta.json"
@@ -426,7 +467,7 @@ def load_and_validate_inputs(
     wsl_path = tel_dir / "run_wsl.csv"
     preflight_path = data_dir / "logs" / "preflight.json"
 
-    for req in (meta_path, csv_path, win_path, wsl_path):
+    for req in (meta_path, csv_path):
         if not req.is_file():
             raise ValueError(f"Required input file not found: {req}")
 
@@ -436,6 +477,35 @@ def load_and_validate_inputs(
     missing_meta = [k for k in REQUIRED_META_FIELDS if k not in env_meta]
     if missing_meta:
         raise ValueError(f"env_meta.json missing required fields: {missing_meta}")
+
+    expected_reps = int(env_meta["reps"])
+    expected_warmups = int(env_meta["warmups"])
+    if expected_reps < 1 or expected_warmups < 0:
+        raise ValueError(
+            f"Invalid env_meta reps/warmups: reps={expected_reps}, warmups={expected_warmups}"
+        )
+    expected_sizes = sorted(int(s) for s in env_meta["sizes"])
+    expected_layouts = sorted(str(x) for x in env_meta["layouts"])
+    expected_cores = sorted(int(c) for c in env_meta["cores"])
+    expected_modes = sorted(str(m) for m in env_meta["modes"])
+    if not (expected_sizes and expected_layouts and expected_cores and expected_modes):
+        raise ValueError("env_meta sizes/layouts/cores/modes must all be non-empty")
+
+    cpu_map = env_meta["cpu_map"]
+    if not isinstance(cpu_map, dict) or not cpu_map:
+        raise ValueError("env_meta cpu_map must be a non-empty object")
+    for c in expected_cores:
+        if str(c) not in cpu_map or not str(cpu_map[str(c)]).strip():
+            raise ValueError(f"env_meta cpu_map missing mapping for core count {c}")
+    expected_n_cfg = (
+        len(expected_sizes) * len(expected_layouts) * len(expected_cores) * len(expected_modes)
+    )
+    expected_total = int(env_meta["expected_total_rows"])
+    computed_total = expected_n_cfg * (expected_reps + expected_warmups)
+    if expected_total != computed_total:
+        raise ValueError(
+            f"env_meta expected_total_rows ({expected_total}) does not match matrix total ({computed_total})"
+        )
 
     preflight: dict = {}
     if preflight_path.is_file():
@@ -454,59 +524,163 @@ def load_and_validate_inputs(
 
     if not rows:
         raise ValueError("results.csv contains zero rows")
-
-    expected_total = int(env_meta["expected_total_rows"])
     if len(rows) != expected_total:
         raise ValueError(
             f"Row count mismatch: got {len(rows)}, env_meta expects {expected_total}"
         )
 
+    size_set = set(expected_sizes)
+    layout_set = set(expected_layouts)
+    core_set = set(expected_cores)
+    mode_set = set(expected_modes)
     seen_keys: set[tuple] = set()
+    meas_reps: dict[tuple, set[int]] = defaultdict(set)
+    warm_reps: dict[tuple, set[int]] = defaultdict(set)
+
     for i, r in enumerate(rows):
-        for col in (
-            "size",
-            "cores",
-            "rep",
-            "is_warmup",
-            "wall_ns",
-            "compiler_wall_ns",
-            "fsync_ns",
-            "edit_to_bin_ns",
-        ):
-            val = r.get(col, "")
-            if val == "":
-                raise ValueError(f"Row {i} missing numeric field '{col}'")
-            int(val)
-        key = (
-            int(r["size"]),
-            r["layout"],
-            int(r["cores"]),
-            r["mode"],
-            int(r["is_warmup"]),
-            int(r["rep"]),
-        )
+        if r["exit_code"] != "0":
+            raise ValueError(
+                f"Integrity failure at row {i}: non-zero exit_code={r['exit_code']!r} (mode={r['mode']})"
+            )
+        if r["run_check"] != "PASS":
+            raise ValueError(
+                f"Integrity failure at row {i}: run_check={r['run_check']!r} (mode={r['mode']})"
+            )
+        exp_chk = (r.get("expected_checksum") or "").strip()
+        act_chk = (r.get("actual_checksum") or "").strip()
+        if not exp_chk or not act_chk:
+            raise ValueError(
+                f"Integrity failure at row {i}: missing checksum (expected={exp_chk!r}, actual={act_chk!r})"
+            )
+        if act_chk != exp_chk:
+            raise ValueError(
+                f"Integrity failure at row {i}: checksum mismatch (expected={exp_chk!r}, actual={act_chk!r})"
+            )
+
+        sz = _parse_strict_int(r.get("size"), "size", i)
+        lay = r["layout"]
+        c = _parse_strict_int(r.get("cores"), "cores", i)
+        mode = r["mode"]
+        if sz not in size_set:
+            raise ValueError(f"Unexpected size {sz} at row {i}; expected one of {expected_sizes}")
+        if lay not in layout_set:
+            raise ValueError(f"Unexpected layout {lay!r} at row {i}; expected one of {expected_layouts}")
+        if c not in core_set:
+            raise ValueError(f"Unexpected core count {c} at row {i}; expected one of {expected_cores}")
+        if mode not in mode_set:
+            raise ValueError(f"Unexpected mode {mode!r} at row {i}; expected one of {expected_modes}")
+
+        expected_cpulist = str(cpu_map[str(c)])
+        if r["cpu_list"] != expected_cpulist:
+            raise ValueError(
+                f"CPU mapping mismatch at row {i}: cores={c} has cpu_list={r['cpu_list']!r}, "
+                f"expected {expected_cpulist!r}"
+            )
+
+        is_warmup = _parse_strict_int(r.get("is_warmup"), "is_warmup", i)
+        if is_warmup not in (0, 1):
+            raise ValueError(f"Invalid is_warmup={is_warmup} at row {i}; expected 0 or 1")
+        rep = _parse_strict_int(r.get("rep"), "rep", i)
+
+        wall_ns = _parse_strict_int(r.get("wall_ns"), "wall_ns", i)
+        comp_ns = _parse_strict_int(r.get("compiler_wall_ns"), "compiler_wall_ns", i)
+        fsync_ns = _parse_strict_int(r.get("fsync_ns"), "fsync_ns", i)
+        e2b_ns = _parse_strict_int(r.get("edit_to_bin_ns"), "edit_to_bin_ns", i)
+        if wall_ns <= 0 or e2b_ns <= 0:
+            raise ValueError(
+                f"Invalid timing value at row {i}: wall_ns={wall_ns}, edit_to_bin_ns={e2b_ns} (must be > 0)"
+            )
+        if comp_ns < 0 or fsync_ns < 0:
+            raise ValueError(
+                f"Invalid negative timing at row {i}: compiler_wall_ns={comp_ns}, fsync_ns={fsync_ns}"
+            )
+        if e2b_ns < fsync_ns:
+            raise ValueError(
+                f"Inconsistent timing at row {i}: edit_to_bin_ns ({e2b_ns}) < fsync_ns ({fsync_ns})"
+            )
+
+        t0 = _parse_strict_int(r.get("start_epoch_ms"), "start_epoch_ms", i)
+        t1 = _parse_strict_int(r.get("end_epoch_ms"), "end_epoch_ms", i)
+        ot0 = _parse_strict_int(r.get("outer_start_epoch_ms"), "outer_start_epoch_ms", i)
+        ot1 = _parse_strict_int(r.get("outer_end_epoch_ms"), "outer_end_epoch_ms", i)
+        if t0 <= 0 or ot0 <= 0 or t0 > t1 or ot0 > ot1 or ot0 > t0 or ot1 < t1:
+            raise ValueError(
+                f"Invalid epoch window at row {i}: narrow=[{t0}, {t1}], outer=[{ot0}, {ot1}]"
+            )
+
+        _parse_strict_int(r.get("actual_lines"), "actual_lines", i)
+        _parse_strict_int(r.get("max_rss_kb"), "max_rss_kb", i)
+
+        key = (sz, lay, c, mode, is_warmup, rep)
         if key in seen_keys:
             raise ValueError(f"Duplicate measurement key at row {i}: {key}")
         seen_keys.add(key)
+        cfg_key = (sz, lay, c, mode)
+        if is_warmup == 0:
+            meas_reps[cfg_key].add(rep)
+        else:
+            warm_reps[cfg_key].add(rep)
 
-    win_tel = load_telemetry(
-        win_path,
-        {
-            "cpu": "cpu_total_pct",
-            "perf": "cpu_perf_pct",
-            "queue": "proc_queue_len",
-            "mem": "avail_mem_mb",
-        },
-    )
-    wsl_tel = load_telemetry(
-        wsl_path,
-        {
-            "cpu": "wsl_cpu_total_pct",
-            "steal": "wsl_steal_pct",
-            "load1": "wsl_load1",
-            "mem": "wsl_mem_avail_mb",
-        },
-    )
+    # Validate exact completeness and exact repetition IDs per configuration
+    expected_meas_ids = set(range(expected_reps))
+    expected_warm_ids = set(range(expected_warmups))
+    expected_cfgs = {
+        (sz, lay, c, m)
+        for sz in expected_sizes
+        for lay in expected_layouts
+        for c in expected_cores
+        for m in expected_modes
+    }
+    missing_cfgs = sorted(expected_cfgs - set(meas_reps))
+    if missing_cfgs:
+        raise ValueError(f"Missing measured configurations: {missing_cfgs[:5]} (total {len(missing_cfgs)})")
+    for cfg in sorted(expected_cfgs):
+        if meas_reps[cfg] != expected_meas_ids:
+            raise ValueError(
+                f"Invalid measured rep IDs for {cfg}: got {sorted(meas_reps[cfg])}, "
+                f"expected {sorted(expected_meas_ids)}"
+            )
+        if warm_reps.get(cfg, set()) != expected_warm_ids:
+            raise ValueError(
+                f"Invalid warmup rep IDs for {cfg}: got {sorted(warm_reps.get(cfg, set()))}, "
+                f"expected {sorted(expected_warm_ids)}"
+            )
+
+    # Telemetry: both present (strictly validated), both absent (unavailable), or partial (error)
+    win_exists = win_path.is_file()
+    wsl_exists = wsl_path.is_file()
+    if win_exists != wsl_exists:
+        missing = wsl_path.name if win_exists else win_path.name
+        present = win_path.name if win_exists else wsl_path.name
+        raise ValueError(
+            f"Incomplete telemetry in {tel_dir}: found {present} without {missing}. "
+            "Provide both run_win.csv and run_wsl.csv, or omit both."
+        )
+    if require_telemetry and not win_exists:
+        raise ValueError(f"Required telemetry files not found in {tel_dir}")
+
+    if win_exists and wsl_exists:
+        win_tel = load_telemetry(
+            win_path,
+            {
+                "cpu": "cpu_total_pct",
+                "perf": "cpu_perf_pct",
+                "queue": "proc_queue_len",
+                "mem": "avail_mem_mb",
+            },
+        )
+        wsl_tel = load_telemetry(
+            wsl_path,
+            {
+                "cpu": "wsl_cpu_total_pct",
+                "steal": "wsl_steal_pct",
+                "load1": "wsl_load1",
+                "mem": "wsl_mem_avail_mb",
+            },
+        )
+    else:
+        win_tel = None
+        wsl_tel = None
 
     return env_meta, rows, win_tel, wsl_tel, preflight
 
@@ -528,8 +702,12 @@ def analyze(
     boot_seed: int = BOOT_SEED,
     host_load_threshold: float = HOST_LOAD_THRESHOLD,
     pad_ms: float = PAD_MS,
+    require_telemetry: bool = False,
 ) -> tuple[str, dict, str]:
-    env_meta, rows, win_tel, wsl_tel, preflight = load_and_validate_inputs(data_dir)
+    env_meta, rows, win_tel, wsl_tel, preflight = load_and_validate_inputs(
+        data_dir, require_telemetry=require_telemetry
+    )
+    telemetry_available = win_tel is not None and wsl_tel is not None
 
     expected_total = int(env_meta["expected_total_rows"])
     expected_reps = int(env_meta["reps"])
@@ -542,32 +720,17 @@ def analyze(
         len(expected_sizes) * len(expected_layouts) * len(expected_cores) * len(expected_modes)
     )
 
-    bad_chk = [r for r in rows if r["run_check"] != "PASS" or r["exit_code"] != "0"]
     cpus_seen = sorted({(r["cores"], r["cpu_list"]) for r in rows})
-    expected_cpu_map = sorted((str(k), str(v)) for k, v in env_meta["cpu_map"].items())
-    affinity_matches_meta = cpus_seen == expected_cpu_map
-
     meas = [r for r in rows if r["is_warmup"] == "0"]
     warm = [r for r in rows if r["is_warmup"] == "1"]
 
     by_cfg = defaultdict(list)
-    by_cfg_warm = defaultdict(list)
     actual_lines_map: dict[tuple[int, str], set[int]] = defaultdict(set)
     for r in meas:
         by_cfg[(int(r["size"]), r["layout"], int(r["cores"]), r["mode"])].append(r)
         actual_lines_map[(int(r["size"]), r["layout"])].add(int(r["actual_lines"]))
-    for r in warm:
-        by_cfg_warm[(int(r["size"]), r["layout"], int(r["cores"]), r["mode"])].append(r)
 
-    cfg_counts_ok = len(by_cfg) == expected_n_cfg and all(
-        len(v) == expected_reps for v in by_cfg.values()
-    )
-    warm_counts_ok = (expected_warmups == 0 and len(by_cfg_warm) == 0) or (
-        len(by_cfg_warm) == expected_n_cfg
-        and all(len(v) == expected_warmups for v in by_cfg_warm.values())
-    )
-
-    # Telemetry join: mutually exclusive internal load states + +/-1,000 ms padded choice
+    # Telemetry join (when both telemetry files are supplied)
     annotated: list[dict] = []
     narrow_cats: Counter[str] = Counter()
     narrow_meas_cats: Counter[str] = Counter()
@@ -589,75 +752,97 @@ def analyze(
     n_meas_strict_outer = 0
 
     for r in rows:
-        t0, t1 = float(r["start_epoch_ms"]), float(r["end_epoch_ms"])
-        ot0, ot1 = float(r["outer_start_epoch_ms"]), float(r["outer_end_epoch_ms"])
-        jn = classify_telemetry_join(
-            win_tel, t0, t1, "cpu", threshold=host_load_threshold, pad_ms=pad_ms
-        )
-        jo = classify_telemetry_join(
-            win_tel, ot0, ot1, "cpu", threshold=host_load_threshold, pad_ms=pad_ms
-        )
-        max_lc, _, _ = window_max(wsl_tel, t0, t1, "cpu", pad_ms=pad_ms)
-
-        narrow_cats[jn["category"]] += 1
-        outer_cats[jo["category"]] += 1
-        narrow_states_all[jn["load_state"]] += 1
-        outer_states_all[jo["load_state"]] += 1
-        if r["is_warmup"] == "0":
-            narrow_meas_cats[jn["category"]] += 1
-            outer_meas_cats[jo["category"]] += 1
-            narrow_states_meas[jn["load_state"]] += 1
-            outer_states_meas[jo["load_state"]] += 1
-            if r["mode"] in (
-                "rattle_inc_body",
-                "rattle_inc_dep",
-                "rattle_watch_body",
-                "rattle_debug_cold",
-                "rustc_debug_g",
-            ):
-                key_mode_states[r["mode"]][jn["load_state"]] += 1
-
-        if jn["padded_flag"]:
-            n_flagged_narrow += 1
-            if r["is_warmup"] == "0":
-                n_meas_flagged_narrow += 1
-        if jo["padded_flag"]:
-            n_flagged_outer += 1
-            if r["is_warmup"] == "0":
-                n_meas_flagged_outer += 1
-        if jn["strict_flag"]:
-            n_strict_narrow += 1
-            if r["is_warmup"] == "0":
-                n_meas_strict_narrow += 1
-        if jo["strict_flag"]:
-            n_strict_outer += 1
-            if r["is_warmup"] == "0":
-                n_meas_strict_outer += 1
-
         ar = dict(r)
-        ar["win_cpu_load_state_narrow"] = jn["load_state"]
-        ar["win_cpu_max_narrow"] = f"{jn['padded_max']:.3f}" if jn["padded_max"] is not None else ""
-        ar["win_cpu_samples_narrow"] = str(jn["padded_n"])
-        ar["win_cpu_match_narrow"] = jn["padded_src"]
-        ar["host_cpu_gt_30_narrow"] = "1" if jn["padded_flag"] else "0"
-        ar["win_cpu_max_strict_narrow"] = (
-            f"{jn['strict_max']:.3f}" if jn["strict_max"] is not None else ""
-        )
-        ar["win_cpu_samples_strict_narrow"] = str(jn["strict_n"])
-        ar["host_cpu_gt_30_strict_narrow"] = "1" if jn["strict_flag"] else "0"
-        ar["win_cpu_join_cat_narrow"] = jn["category"]
-        ar["win_cpu_load_state_outer"] = jo["load_state"]
-        ar["win_cpu_max_outer"] = f"{jo['padded_max']:.3f}" if jo["padded_max"] is not None else ""
-        ar["win_cpu_samples_outer"] = str(jo["padded_n"])
-        ar["win_cpu_match_outer"] = jo["padded_src"]
-        ar["host_cpu_gt_30_outer"] = "1" if jo["padded_flag"] else "0"
-        ar["win_cpu_max_strict_outer"] = (
-            f"{jo['strict_max']:.3f}" if jo["strict_max"] is not None else ""
-        )
-        ar["win_cpu_samples_strict_outer"] = str(jo["strict_n"])
-        ar["host_cpu_gt_30_strict_outer"] = "1" if jo["strict_flag"] else "0"
-        ar["win_cpu_join_cat_outer"] = jo["category"]
-        ar["wsl_cpu_max_narrow"] = f"{max_lc:.3f}" if max_lc is not None else ""
+        if telemetry_available:
+            assert win_tel is not None and wsl_tel is not None
+            t0, t1 = float(r["start_epoch_ms"]), float(r["end_epoch_ms"])
+            ot0, ot1 = float(r["outer_start_epoch_ms"]), float(r["outer_end_epoch_ms"])
+            jn = classify_telemetry_join(
+                win_tel, t0, t1, "cpu", threshold=host_load_threshold, pad_ms=pad_ms
+            )
+            jo = classify_telemetry_join(
+                win_tel, ot0, ot1, "cpu", threshold=host_load_threshold, pad_ms=pad_ms
+            )
+            max_lc, _, _ = window_max(wsl_tel, t0, t1, "cpu", pad_ms=pad_ms)
+
+            narrow_cats[jn["category"]] += 1
+            outer_cats[jo["category"]] += 1
+            narrow_states_all[jn["load_state"]] += 1
+            outer_states_all[jo["load_state"]] += 1
+            if r["is_warmup"] == "0":
+                narrow_meas_cats[jn["category"]] += 1
+                outer_meas_cats[jo["category"]] += 1
+                narrow_states_meas[jn["load_state"]] += 1
+                outer_states_meas[jo["load_state"]] += 1
+                if r["mode"] in (
+                    "rattle_inc_body",
+                    "rattle_inc_dep",
+                    "rattle_watch_body",
+                    "rattle_debug_cold",
+                    "rustc_debug_g",
+                ):
+                    key_mode_states[r["mode"]][jn["load_state"]] += 1
+
+            if jn["padded_flag"]:
+                n_flagged_narrow += 1
+                if r["is_warmup"] == "0":
+                    n_meas_flagged_narrow += 1
+            if jo["padded_flag"]:
+                n_flagged_outer += 1
+                if r["is_warmup"] == "0":
+                    n_meas_flagged_outer += 1
+            if jn["strict_flag"]:
+                n_strict_narrow += 1
+                if r["is_warmup"] == "0":
+                    n_meas_strict_narrow += 1
+            if jo["strict_flag"]:
+                n_strict_outer += 1
+                if r["is_warmup"] == "0":
+                    n_meas_strict_outer += 1
+
+            ar["win_cpu_load_state_narrow"] = jn["load_state"]
+            ar["win_cpu_max_narrow"] = f"{jn['padded_max']:.3f}" if jn["padded_max"] is not None else ""
+            ar["win_cpu_samples_narrow"] = str(jn["padded_n"])
+            ar["win_cpu_match_narrow"] = jn["padded_src"]
+            ar["host_cpu_gt_30_narrow"] = "1" if jn["padded_flag"] else "0"
+            ar["win_cpu_max_strict_narrow"] = (
+                f"{jn['strict_max']:.3f}" if jn["strict_max"] is not None else ""
+            )
+            ar["win_cpu_samples_strict_narrow"] = str(jn["strict_n"])
+            ar["host_cpu_gt_30_strict_narrow"] = "1" if jn["strict_flag"] else "0"
+            ar["win_cpu_join_cat_narrow"] = jn["category"]
+            ar["win_cpu_load_state_outer"] = jo["load_state"]
+            ar["win_cpu_max_outer"] = f"{jo['padded_max']:.3f}" if jo["padded_max"] is not None else ""
+            ar["win_cpu_samples_outer"] = str(jo["padded_n"])
+            ar["win_cpu_match_outer"] = jo["padded_src"]
+            ar["host_cpu_gt_30_outer"] = "1" if jo["padded_flag"] else "0"
+            ar["win_cpu_max_strict_outer"] = (
+                f"{jo['strict_max']:.3f}" if jo["strict_max"] is not None else ""
+            )
+            ar["win_cpu_samples_strict_outer"] = str(jo["strict_n"])
+            ar["host_cpu_gt_30_strict_outer"] = "1" if jo["strict_flag"] else "0"
+            ar["win_cpu_join_cat_outer"] = jo["category"]
+            ar["wsl_cpu_max_narrow"] = f"{max_lc:.3f}" if max_lc is not None else ""
+        else:
+            ar["win_cpu_load_state_narrow"] = "unavailable"
+            ar["win_cpu_max_narrow"] = ""
+            ar["win_cpu_samples_narrow"] = ""
+            ar["win_cpu_match_narrow"] = "unavailable"
+            ar["host_cpu_gt_30_narrow"] = ""
+            ar["win_cpu_max_strict_narrow"] = ""
+            ar["win_cpu_samples_strict_narrow"] = ""
+            ar["host_cpu_gt_30_strict_narrow"] = ""
+            ar["win_cpu_join_cat_narrow"] = "unavailable"
+            ar["win_cpu_load_state_outer"] = "unavailable"
+            ar["win_cpu_max_outer"] = ""
+            ar["win_cpu_samples_outer"] = ""
+            ar["win_cpu_match_outer"] = "unavailable"
+            ar["host_cpu_gt_30_outer"] = ""
+            ar["win_cpu_max_strict_outer"] = ""
+            ar["win_cpu_samples_strict_outer"] = ""
+            ar["host_cpu_gt_30_strict_outer"] = ""
+            ar["win_cpu_join_cat_outer"] = "unavailable"
+            ar["wsl_cpu_max_narrow"] = ""
         annotated.append(ar)
 
     csv_buf = io.StringIO(newline="")
@@ -675,12 +860,13 @@ def analyze(
             continue
         key = (int(r["size"]), r["layout"], int(r["cores"]), r["mode"])
         meas_by_cfg[key].append(r)
-        if r["host_cpu_gt_30_narrow"] == "0":
-            meas_padded_not_gt30[key].append(r)
-        if r["win_cpu_load_state_narrow"] != "observed_high_gt_30":
-            meas_excl_obs_high[key].append(r)
-        if r["win_cpu_load_state_narrow"] == "observed_low_le_30":
-            meas_obs_low_only[key].append(r)
+        if telemetry_available:
+            if r["host_cpu_gt_30_narrow"] == "0":
+                meas_padded_not_gt30[key].append(r)
+            if r["win_cpu_load_state_narrow"] != "observed_high_gt_30":
+                meas_excl_obs_high[key].append(r)
+            if r["win_cpu_load_state_narrow"] == "observed_low_le_30":
+                meas_obs_low_only[key].append(r)
 
     sizes = sorted({k[0] for k in meas_by_cfg})
     layouts = sorted({k[1] for k in meas_by_cfg})
@@ -693,20 +879,18 @@ def analyze(
     rng_excl_high = random.Random(boot_seed + 1)
     # Stream 3: paired resampling by repetition index rep within configuration
     rng_paired = random.Random(boot_seed + 2)
-    # Stream 4: genuine strict-sample-only (observed_low_le_30 rows only)
-    rng_obs_low = random.Random(boot_seed + 3)
 
     o1_results = []
     o2_results = []
     debuginfo_results = []
     edit_modes_report = []
     all_mode_stats = []
-    sens_padded_o1 = []
-    sens_padded_o2 = []
-    sens_excl_high_o1 = []
-    sens_excl_high_o2 = []
-    sens_obs_low_o1 = []
-    sens_obs_low_o2 = []
+    sens_padded_o1: list[dict] = []
+    sens_padded_o2: list[dict] = []
+    sens_excl_high_o1: list[dict] = []
+    sens_excl_high_o2: list[dict] = []
+    sens_obs_low_o1: list[dict] = []
+    sens_obs_low_o2: list[dict] = []
     paired_o1 = []
     paired_debuginfo = []
     borderline_checks = []
@@ -783,17 +967,29 @@ def analyze(
                     fs_ms = [int(x["fsync_ns"]) / 1e6 for x in rs]
                     e2b_ms = [int(x["edit_to_bin_ns"]) / 1e6 for x in rs]
                     rss_mb = [int(x["max_rss_kb"]) / 1024.0 for x in rs]
-                    n_fl = sum(1 for x in rs if x["host_cpu_gt_30_narrow"] == "1")
-                    n_low = sum(
-                        1 for x in rs if x["win_cpu_load_state_narrow"] == "observed_low_le_30"
+                    n_fl = (
+                        sum(1 for x in rs if x["host_cpu_gt_30_narrow"] == "1")
+                        if telemetry_available
+                        else None
                     )
-                    n_high = sum(
-                        1 for x in rs if x["win_cpu_load_state_narrow"] == "observed_high_gt_30"
+                    n_low = (
+                        sum(1 for x in rs if x["win_cpu_load_state_narrow"] == "observed_low_le_30")
+                        if telemetry_available
+                        else None
                     )
-                    n_unk = sum(
-                        1
-                        for x in rs
-                        if x["win_cpu_load_state_narrow"] == "unknown_no_internal_sample"
+                    n_high = (
+                        sum(1 for x in rs if x["win_cpu_load_state_narrow"] == "observed_high_gt_30")
+                        if telemetry_available
+                        else None
+                    )
+                    n_unk = (
+                        sum(
+                            1
+                            for x in rs
+                            if x["win_cpu_load_state_narrow"] == "unknown_no_internal_sample"
+                        )
+                        if telemetry_available
+                        else None
                     )
                     med, lo, hi = boot_median_ci(w_ms, rng, n_boot=n_boot, alpha=alpha)
                     cmed, clo, chi = boot_median_ci(cw_ms, rng, n_boot=n_boot, alpha=alpha)
@@ -992,168 +1188,173 @@ def analyze(
                     "cargo_dev_inc_dep_ms": round(percentile(sorted(cg_id), 0.5), 3),
                 })
 
-                # Sensitivity 1: +/-1,000 ms padded <= 30% (retains unknown rows with quiet neighborhood)
-                r_dbg_pad = meas_padded_not_gt30[(sz, lay, c, "rattle_debug_cold")]
-                rs_g_pad = meas_padded_not_gt30[(sz, lay, c, "rustc_debug_g")]
-                p_gc, lo_gc, hi_gc = boot_ratio_of_medians_ci(
-                    [int(x["wall_ns"]) / 1e6 for x in rs_g_pad],
-                    [int(x["wall_ns"]) / 1e6 for x in r_dbg_pad],
-                    rng,
-                    n_boot=n_boot,
-                    alpha=alpha,
-                )
-                v_pad = verdict_o1(lo_gc, hi_gc)
-                sens_padded_o1.append({
-                    "size": sz,
-                    "layout": lay,
-                    "cores": c,
-                    "n_rust_retained": len(rs_g_pad),
-                    "n_rattle_retained": len(r_dbg_pad),
-                    "n_rust_unknown_retained": sum(
-                        1
-                        for x in rs_g_pad
-                        if x["win_cpu_load_state_narrow"] == "unknown_no_internal_sample"
-                    ),
-                    "n_rattle_unknown_retained": sum(
-                        1
-                        for x in r_dbg_pad
-                        if x["win_cpu_load_state_narrow"] == "unknown_no_internal_sample"
-                    ),
-                    "ratio_all": round(p_g, 3),
-                    "verdict_all": v_all,
-                    "ratio_retained": round(p_gc, 3) if p_gc is not None else None,
-                    "ci95_retained": [round(lo_gc, 3), round(hi_gc, 3)] if lo_gc is not None else [None, None],
-                    "verdict_retained": v_pad,
-                    "verdict_changed": (v_all != v_pad),
-                })
+                if telemetry_available:
+                    # Sensitivity 1: +/-1,000 ms padded <= 30% (retains unknown rows with quiet neighborhood)
+                    r_dbg_pad = meas_padded_not_gt30[(sz, lay, c, "rattle_debug_cold")]
+                    rs_g_pad = meas_padded_not_gt30[(sz, lay, c, "rustc_debug_g")]
+                    p_gc, lo_gc, hi_gc = boot_ratio_of_medians_ci(
+                        [int(x["wall_ns"]) / 1e6 for x in rs_g_pad],
+                        [int(x["wall_ns"]) / 1e6 for x in r_dbg_pad],
+                        rng,
+                        n_boot=n_boot,
+                        alpha=alpha,
+                    )
+                    v_pad = verdict_o1(lo_gc, hi_gc)
+                    sens_padded_o1.append({
+                        "size": sz,
+                        "layout": lay,
+                        "cores": c,
+                        "n_rust_retained": len(rs_g_pad),
+                        "n_rattle_retained": len(r_dbg_pad),
+                        "n_rust_unknown_retained": sum(
+                            1
+                            for x in rs_g_pad
+                            if x["win_cpu_load_state_narrow"] == "unknown_no_internal_sample"
+                        ),
+                        "n_rattle_unknown_retained": sum(
+                            1
+                            for x in r_dbg_pad
+                            if x["win_cpu_load_state_narrow"] == "unknown_no_internal_sample"
+                        ),
+                        "ratio_all": round(p_g, 3),
+                        "verdict_all": v_all,
+                        "ratio_retained": round(p_gc, 3) if p_gc is not None else None,
+                        "ci95_retained": (
+                            [round(lo_gc, 3), round(hi_gc, 3)] if lo_gc is not None else [None, None]
+                        ),
+                        "verdict_retained": v_pad,
+                        "verdict_changed": (v_all != v_pad),
+                    })
 
-                ri_b_pad = meas_padded_not_gt30[(sz, lay, c, "rattle_inc_body")]
-                bmc, bloc, bhic = boot_median_ci(
-                    [int(x["wall_ns"]) / 1e6 for x in ri_b_pad], rng, n_boot=n_boot, alpha=alpha
-                )
-                o2_pad = verdict_o2(bloc, bhic)
-                sens_padded_o2.append({
-                    "size": sz,
-                    "layout": lay,
-                    "cores": c,
-                    "n_retained": len(ri_b_pad),
-                    "n_unknown_retained": sum(
-                        1
-                        for x in ri_b_pad
-                        if x["win_cpu_load_state_narrow"] == "unknown_no_internal_sample"
-                    ),
-                    "median_all": round(bm, 3),
-                    "verdict_all": o2_all,
-                    "median_retained": round(bmc, 3) if bmc is not None else None,
-                    "ci95_retained": [round(bloc, 3), round(bhic, 3)] if bloc is not None else [None, None],
-                    "verdict_retained": o2_pad,
-                    "verdict_changed": (o2_all != o2_pad),
-                })
+                    ri_b_pad = meas_padded_not_gt30[(sz, lay, c, "rattle_inc_body")]
+                    bmc, bloc, bhic = boot_median_ci(
+                        [int(x["wall_ns"]) / 1e6 for x in ri_b_pad], rng, n_boot=n_boot, alpha=alpha
+                    )
+                    o2_pad = verdict_o2(bloc, bhic)
+                    sens_padded_o2.append({
+                        "size": sz,
+                        "layout": lay,
+                        "cores": c,
+                        "n_retained": len(ri_b_pad),
+                        "n_unknown_retained": sum(
+                            1
+                            for x in ri_b_pad
+                            if x["win_cpu_load_state_narrow"] == "unknown_no_internal_sample"
+                        ),
+                        "median_all": round(bm, 3),
+                        "verdict_all": o2_all,
+                        "median_retained": round(bmc, 3) if bmc is not None else None,
+                        "ci95_retained": (
+                            [round(bloc, 3), round(bhic, 3)] if bloc is not None else [None, None]
+                        ),
+                        "verdict_retained": o2_pad,
+                        "verdict_changed": (o2_all != o2_pad),
+                    })
 
-                # Sensitivity 2: excluding confirmed observed_high_gt_30 (retains unknown rows!)
-                r_dbg_eh = meas_excl_obs_high[(sz, lay, c, "rattle_debug_cold")]
-                rs_g_eh = meas_excl_obs_high[(sz, lay, c, "rustc_debug_g")]
-                p_gs, lo_gs, hi_gs = boot_ratio_of_medians_ci(
-                    [int(x["wall_ns"]) / 1e6 for x in rs_g_eh],
-                    [int(x["wall_ns"]) / 1e6 for x in r_dbg_eh],
-                    rng_excl_high,
-                    n_boot=n_boot,
-                    alpha=alpha,
-                )
-                v_eh = verdict_o1(lo_gs, hi_gs)
-                sens_excl_high_o1.append({
-                    "size": sz,
-                    "layout": lay,
-                    "cores": c,
-                    "n_rust_retained": len(rs_g_eh),
-                    "n_rattle_retained": len(r_dbg_eh),
-                    "n_rust_unknown_retained": sum(
-                        1
-                        for x in rs_g_eh
-                        if x["win_cpu_load_state_narrow"] == "unknown_no_internal_sample"
-                    ),
-                    "n_rattle_unknown_retained": sum(
-                        1
-                        for x in r_dbg_eh
-                        if x["win_cpu_load_state_narrow"] == "unknown_no_internal_sample"
-                    ),
-                    "ratio_all": round(p_g, 3),
-                    "verdict_all": v_all,
-                    "ratio_retained": round(p_gs, 3) if p_gs is not None else None,
-                    "ci95_retained": [round(lo_gs, 3), round(hi_gs, 3)] if lo_gs is not None else [None, None],
-                    "verdict_retained": v_eh,
-                    "verdict_changed": (v_all != v_eh),
-                })
+                    # Sensitivity 2: excluding confirmed observed_high_gt_30 (retains unknown rows)
+                    r_dbg_eh = meas_excl_obs_high[(sz, lay, c, "rattle_debug_cold")]
+                    rs_g_eh = meas_excl_obs_high[(sz, lay, c, "rustc_debug_g")]
+                    p_gs, lo_gs, hi_gs = boot_ratio_of_medians_ci(
+                        [int(x["wall_ns"]) / 1e6 for x in rs_g_eh],
+                        [int(x["wall_ns"]) / 1e6 for x in r_dbg_eh],
+                        rng_excl_high,
+                        n_boot=n_boot,
+                        alpha=alpha,
+                    )
+                    v_eh = verdict_o1(lo_gs, hi_gs)
+                    sens_excl_high_o1.append({
+                        "size": sz,
+                        "layout": lay,
+                        "cores": c,
+                        "n_rust_retained": len(rs_g_eh),
+                        "n_rattle_retained": len(r_dbg_eh),
+                        "n_rust_unknown_retained": sum(
+                            1
+                            for x in rs_g_eh
+                            if x["win_cpu_load_state_narrow"] == "unknown_no_internal_sample"
+                        ),
+                        "n_rattle_unknown_retained": sum(
+                            1
+                            for x in r_dbg_eh
+                            if x["win_cpu_load_state_narrow"] == "unknown_no_internal_sample"
+                        ),
+                        "ratio_all": round(p_g, 3),
+                        "verdict_all": v_all,
+                        "ratio_retained": round(p_gs, 3) if p_gs is not None else None,
+                        "ci95_retained": (
+                            [round(lo_gs, 3), round(hi_gs, 3)] if lo_gs is not None else [None, None]
+                        ),
+                        "verdict_retained": v_eh,
+                        "verdict_changed": (v_all != v_eh),
+                    })
 
-                ri_b_eh = meas_excl_obs_high[(sz, lay, c, "rattle_inc_body")]
-                bms, blos, bhis = boot_median_ci(
-                    [int(x["wall_ns"]) / 1e6 for x in ri_b_eh],
-                    rng_excl_high,
-                    n_boot=n_boot,
-                    alpha=alpha,
-                )
-                o2_eh = verdict_o2(blos, bhis)
-                sens_excl_high_o2.append({
-                    "size": sz,
-                    "layout": lay,
-                    "cores": c,
-                    "n_retained": len(ri_b_eh),
-                    "n_unknown_retained": sum(
-                        1
-                        for x in ri_b_eh
-                        if x["win_cpu_load_state_narrow"] == "unknown_no_internal_sample"
-                    ),
-                    "median_all": round(bm, 3),
-                    "verdict_all": o2_all,
-                    "median_retained": round(bms, 3) if bms is not None else None,
-                    "ci95_retained": [round(blos, 3), round(bhis, 3)] if blos is not None else [None, None],
-                    "verdict_retained": o2_eh,
-                    "verdict_changed": (o2_all != o2_eh),
-                })
+                    ri_b_eh = meas_excl_obs_high[(sz, lay, c, "rattle_inc_body")]
+                    bms, blos, bhis = boot_median_ci(
+                        [int(x["wall_ns"]) / 1e6 for x in ri_b_eh],
+                        rng_excl_high,
+                        n_boot=n_boot,
+                        alpha=alpha,
+                    )
+                    o2_eh = verdict_o2(blos, bhis)
+                    sens_excl_high_o2.append({
+                        "size": sz,
+                        "layout": lay,
+                        "cores": c,
+                        "n_retained": len(ri_b_eh),
+                        "n_unknown_retained": sum(
+                            1
+                            for x in ri_b_eh
+                            if x["win_cpu_load_state_narrow"] == "unknown_no_internal_sample"
+                        ),
+                        "median_all": round(bm, 3),
+                        "verdict_all": o2_all,
+                        "median_retained": round(bms, 3) if bms is not None else None,
+                        "ci95_retained": (
+                            [round(blos, 3), round(bhis, 3)] if blos is not None else [None, None]
+                        ),
+                        "verdict_retained": o2_eh,
+                        "verdict_changed": (o2_all != o2_eh),
+                    })
 
-                # Sensitivity 3: genuine strict-sample-only (observed_low_le_30 ONLY!)
-                r_dbg_ol = meas_obs_low_only[(sz, lay, c, "rattle_debug_cold")]
-                rs_g_ol = meas_obs_low_only[(sz, lay, c, "rustc_debug_g")]
-                p_ol, lo_ol, hi_ol = boot_ratio_of_medians_ci(
-                    [int(x["wall_ns"]) / 1e6 for x in rs_g_ol],
-                    [int(x["wall_ns"]) / 1e6 for x in r_dbg_ol],
-                    rng_obs_low,
-                    n_boot=n_boot,
-                    alpha=alpha,
-                )
-                v_ol = verdict_o1(lo_ol, hi_ol)
-                sens_obs_low_o1.append({
-                    "size": sz,
-                    "layout": lay,
-                    "cores": c,
-                    "n_rust_observed_low": len(rs_g_ol),
-                    "n_rattle_observed_low": len(r_dbg_ol),
-                    "sufficient": bool(len(rs_g_ol) > 0 and len(r_dbg_ol) > 0),
-                    "small_sample": bool(len(rs_g_ol) < 2 or len(r_dbg_ol) < 2),
-                    "ratio_observed_low": round(p_ol, 3) if p_ol is not None else None,
-                    "ci95_observed_low": [round(lo_ol, 3), round(hi_ol, 3)] if lo_ol is not None else [None, None],
-                    "verdict_observed_low": v_ol,
-                })
+                    # Sensitivity 3: observed_low_only is DESCRIPTIVE ONLY (no inferential CIs or verdicts)
+                    r_dbg_ol = [
+                        int(x["wall_ns"]) / 1e6
+                        for x in meas_obs_low_only[(sz, lay, c, "rattle_debug_cold")]
+                    ]
+                    rs_g_ol = [
+                        int(x["wall_ns"]) / 1e6
+                        for x in meas_obs_low_only[(sz, lay, c, "rustc_debug_g")]
+                    ]
+                    ol_ratio = (
+                        percentile(sorted(rs_g_ol), 0.5) / percentile(sorted(r_dbg_ol), 0.5)
+                        if rs_g_ol and r_dbg_ol and percentile(sorted(r_dbg_ol), 0.5) > 0
+                        else None
+                    )
+                    sens_obs_low_o1.append({
+                        "size": sz,
+                        "layout": lay,
+                        "cores": c,
+                        "n_rust_observed_low": len(rs_g_ol),
+                        "n_rattle_observed_low": len(r_dbg_ol),
+                        "point_estimate_available": ol_ratio is not None,
+                        "ratio_observed_low": round(ol_ratio, 3) if ol_ratio is not None else None,
+                        "reporting_scope": "descriptive_only_no_ci_or_verdict",
+                    })
 
-                ri_b_ol = meas_obs_low_only[(sz, lay, c, "rattle_inc_body")]
-                bm_ol, blo_ol, bhi_ol = boot_median_ci(
-                    [int(x["wall_ns"]) / 1e6 for x in ri_b_ol],
-                    rng_obs_low,
-                    n_boot=n_boot,
-                    alpha=alpha,
-                )
-                v_ol_o2 = verdict_o2(blo_ol, bhi_ol)
-                sens_obs_low_o2.append({
-                    "size": sz,
-                    "layout": lay,
-                    "cores": c,
-                    "n_observed_low": len(ri_b_ol),
-                    "sufficient": len(ri_b_ol) > 0,
-                    "small_sample": len(ri_b_ol) < 2,
-                    "median_observed_low": round(bm_ol, 3) if bm_ol is not None else None,
-                    "ci95_observed_low": [round(blo_ol, 3), round(bhi_ol, 3)] if blo_ol is not None else [None, None],
-                    "verdict_observed_low": v_ol_o2,
-                })
+                    ri_b_ol = [
+                        int(x["wall_ns"]) / 1e6
+                        for x in meas_obs_low_only[(sz, lay, c, "rattle_inc_body")]
+                    ]
+                    ol_med = percentile(sorted(ri_b_ol), 0.5) if ri_b_ol else None
+                    sens_obs_low_o2.append({
+                        "size": sz,
+                        "layout": lay,
+                        "cores": c,
+                        "n_observed_low": len(ri_b_ol),
+                        "point_estimate_available": ol_med is not None,
+                        "median_observed_low_ms": round(ol_med, 3) if ol_med is not None else None,
+                        "reporting_scope": "descriptive_only_no_ci_or_verdict",
+                    })
 
                 # Paired-resampling sensitivity (analysis choice: resample rep jointly)
                 r_dbg_rep = {int(x["rep"]): int(x["wall_ns"]) / 1e6 for x in r_dbg_rows}
@@ -1279,77 +1480,14 @@ def analyze(
         "rattle_inc_dep_configs_median_gt_100ms": dep_over_100,
     }
 
-    t_min = min(float(r["outer_start_epoch_ms"]) for r in rows)
-    t_max = max(float(r["outer_end_epoch_ms"]) for r in rows)
-    w_span = [x for x in win_tel if t_min <= float(x["epoch_ms"]) <= t_max]
-    l_span = [x for x in wsl_tel if t_min <= float(x["epoch_ms"]) <= t_max]
-
-    source_commit = str(preflight.get("agentlang_commit", "unknown"))
-    power_scheme = str(preflight.get("power_scheme", "not recorded"))
-    rattle_sha256 = extract_rattle_sha256(preflight)
-    actual_lines_summary = {
-        f"{sz}_{lay}": sorted(vals) for (sz, lay), vals in sorted(actual_lines_map.items())
-    }
-
-    analysis = {
-        "study": "P1 Compile-Time & Incremental Benchmark",
-        "label": env_meta["label"],
-        "timestamp_utc": env_meta["timestamp_utc"],
-        "source_commit": source_commit,
-        "run_seed": env_meta["seed"],
-        "power_scheme": power_scheme,
-        "toolchains": {
-            "rustc_version": env_meta["rustc_version"],
-            "cargo_version": env_meta["cargo_version"],
-            "rattle_sha256": rattle_sha256,
-            "rustc_parallel_frontend": env_meta.get("rustc_parallel_frontend"),
-            "rustc_default_cgu": env_meta.get("rustc_default_cgu"),
-            "rattle_threads_default": env_meta.get("rattle_threads_default"),
-        },
-        "matrix": {
-            "sizes": expected_sizes,
-            "layouts": expected_layouts,
-            "cores": expected_cores,
-            "cpu_map": env_meta["cpu_map"],
-            "reps": expected_reps,
-            "warmups": expected_warmups,
-            "modes": expected_modes,
-            "actual_lines_by_size_layout": actual_lines_summary,
-        },
-        "bootstrap": {
-            "n_resamples": n_boot,
-            "alpha": alpha,
-            "seed": boot_seed,
-            "method": "independent percentile bootstrap of medians / ratio of medians",
-            "protocol_note": (
-                "PREREG.md specifies 5,000-resample 95% bootstrap CIs and flagging rows overlapping "
-                "host CPU > 30% without dropping observations. Independent vs. paired resampling, "
-                "+/-1,000 ms telemetry padding, and the 5,000 ms nearest-sample fallback are analysis choices."
-            ),
-            "sensitivity_streams": {
-                "excluding_confirmed_high_seed": boot_seed + 1,
-                "paired_resampling_seed": boot_seed + 2,
-                "observed_low_only_seed": boot_seed + 3,
-                "paired_method": "jointly resample repetition index rep within each (size, layout, cores) configuration",
-            },
-        },
-        "integrity": {
-            "total_rows": len(rows),
-            "expected_total_rows": expected_total,
-            "measured_rows": len(meas),
-            "warmup_rows": len(warm),
-            "n_configs": len(by_cfg),
-            "expected_n_configs": expected_n_cfg,
-            "cfg_counts_ok": cfg_counts_ok,
-            "warm_counts_ok": warm_counts_ok,
-            "failed_rows": len(bad_chk),
-            "cpus_seen": cpus_seen,
-            "affinity_matches_meta": affinity_matches_meta,
-            "lock_info": env_meta["lock_info"],
-        },
-        "timing_boundaries": env_meta["timing_boundaries"],
-        "resource_accounting_limitations": env_meta["resource_accounting_limitations"],
-        "telemetry_run_span": {
+    if telemetry_available:
+        assert win_tel is not None and wsl_tel is not None
+        t_min = min(float(r["outer_start_epoch_ms"]) for r in rows)
+        t_max = max(float(r["outer_end_epoch_ms"]) for r in rows)
+        w_span = [x for x in win_tel if t_min <= float(x["epoch_ms"]) <= t_max]
+        l_span = [x for x in wsl_tel if t_min <= float(x["epoch_ms"]) <= t_max]
+        tel_summary: dict | None = {
+            "status": "available",
             "duration_s": round((t_max - t_min) / 1000.0, 1),
             "host_load_threshold_pct": host_load_threshold,
             "join_pad_ms": pad_ms,
@@ -1383,19 +1521,102 @@ def analyze(
             "wsl_steal_pct": summarize_tel(l_span, "steal"),
             "wsl_load1": summarize_tel(l_span, "load1"),
             "wsl_mem_avail_mb": summarize_tel(l_span, "mem"),
+        }
+    else:
+        tel_summary = {
+            "status": "unavailable",
+            "note": "Telemetry files (telemetry/run_win.csv, telemetry/run_wsl.csv) were not supplied; dependent sensitivity analyses are omitted. Reference telemetry is never substituted.",
+        }
+
+    source_commit = str(preflight.get("agentlang_commit", "unknown"))
+    power_scheme = str(preflight.get("power_scheme", "not recorded"))
+    rattle_sha256 = extract_rattle_sha256(preflight)
+    actual_lines_summary = {
+        f"{sz}_{lay}": sorted(vals) for (sz, lay), vals in sorted(actual_lines_map.items())
+    }
+
+    analysis = {
+        "study": "P1 Compile-Time & Incremental Benchmark",
+        "label": env_meta["label"],
+        "timestamp_utc": env_meta["timestamp_utc"],
+        "source_commit": source_commit,
+        "run_seed": env_meta["seed"],
+        "power_scheme": power_scheme,
+        "telemetry_available": telemetry_available,
+        "toolchains": {
+            "rustc_version": env_meta["rustc_version"],
+            "cargo_version": env_meta["cargo_version"],
+            "rattle_sha256": rattle_sha256,
+            "rustc_parallel_frontend": env_meta.get("rustc_parallel_frontend"),
+            "rustc_default_cgu": env_meta.get("rustc_default_cgu"),
+            "rattle_threads_default": env_meta.get("rattle_threads_default"),
         },
+        "matrix": {
+            "sizes": expected_sizes,
+            "layouts": expected_layouts,
+            "cores": expected_cores,
+            "cpu_map": env_meta["cpu_map"],
+            "reps": expected_reps,
+            "warmups": expected_warmups,
+            "modes": expected_modes,
+            "actual_lines_by_size_layout": actual_lines_summary,
+        },
+        "bootstrap": {
+            "n_resamples": n_boot,
+            "alpha": alpha,
+            "seed": boot_seed,
+            "method": "independent percentile bootstrap of medians / ratio of medians",
+            "protocol_note": (
+                "PREREG.md specifies 5,000-resample 95% bootstrap CIs and flagging rows overlapping "
+                "host CPU > 30% without dropping observations. Independent vs. paired resampling, "
+                "+/-1,000 ms telemetry padding, and the 5,000 ms nearest-sample fallback are analysis choices."
+            ),
+            "sensitivity_streams": {
+                "excluding_confirmed_high_seed": boot_seed + 1,
+                "paired_resampling_seed": boot_seed + 2,
+                "observed_low_only_note": "descriptive_only_no_ci_or_verdict",
+                "paired_method": "jointly resample repetition index rep within each (size, layout, cores) configuration",
+            },
+        },
+        "integrity": {
+            "total_rows": len(rows),
+            "expected_total_rows": expected_total,
+            "measured_rows": len(meas),
+            "warmup_rows": len(warm),
+            "n_configs": len(by_cfg),
+            "expected_n_configs": expected_n_cfg,
+            "cfg_counts_ok": True,
+            "warm_counts_ok": True,
+            "rep_ids_ok": True,
+            "checksums_ok": True,
+            "failed_rows": 0,
+            "cpus_seen": cpus_seen,
+            "affinity_matches_meta": True,
+            "lock_info": env_meta["lock_info"],
+        },
+        "timing_boundaries": env_meta["timing_boundaries"],
+        "resource_accounting_limitations": env_meta["resource_accounting_limitations"],
+        "telemetry_run_span": tel_summary,
         "incremental_thresholds": incremental_thresholds,
         "borderline_unrounded_checks": borderline_checks,
         "o1_verdicts": o1_results,
         "o2_verdicts": o2_results,
         "debuginfo_diff_rustc_g_vs_nog": debuginfo_results,
         "edit_modes_compiler_vs_e2b": edit_modes_report,
-        "telemetry_sensitivity_padded_o1": sens_padded_o1,
-        "telemetry_sensitivity_padded_o2": sens_padded_o2,
-        "telemetry_sensitivity_excluding_confirmed_high_o1": sens_excl_high_o1,
-        "telemetry_sensitivity_excluding_confirmed_high_o2": sens_excl_high_o2,
-        "telemetry_sensitivity_observed_low_only_o1": sens_obs_low_o1,
-        "telemetry_sensitivity_observed_low_only_o2": sens_obs_low_o2,
+        "telemetry_sensitivity_padded_o1": sens_padded_o1 if telemetry_available else None,
+        "telemetry_sensitivity_padded_o2": sens_padded_o2 if telemetry_available else None,
+        "telemetry_sensitivity_excluding_confirmed_high_o1": (
+            sens_excl_high_o1 if telemetry_available else None
+        ),
+        "telemetry_sensitivity_excluding_confirmed_high_o2": (
+            sens_excl_high_o2 if telemetry_available else None
+        ),
+        "telemetry_sensitivity_observed_low_only_o1": (
+            sens_obs_low_o1 if telemetry_available else None
+        ),
+        "telemetry_sensitivity_observed_low_only_o2": (
+            sens_obs_low_o2 if telemetry_available else None
+        ),
         "paired_resampling_sensitivity_o1": paired_o1,
         "paired_resampling_sensitivity_debuginfo": paired_debuginfo,
         "all_mode_stats": all_mode_stats,
@@ -1416,14 +1637,9 @@ def render_markdown(analysis: dict) -> str:
     o1_results = analysis["o1_verdicts"]
     o2_results = analysis["o2_verdicts"]
     debuginfo_results = analysis["debuginfo_diff_rustc_g_vs_nog"]
-    sens_pad_o1 = analysis["telemetry_sensitivity_padded_o1"]
-    sens_pad_o2 = analysis["telemetry_sensitivity_padded_o2"]
-    sens_eh_o1 = analysis["telemetry_sensitivity_excluding_confirmed_high_o1"]
-    sens_eh_o2 = analysis["telemetry_sensitivity_excluding_confirmed_high_o2"]
-    sens_ol_o1 = analysis["telemetry_sensitivity_observed_low_only_o1"]
-    sens_ol_o2 = analysis["telemetry_sensitivity_observed_low_only_o2"]
     paired_o1 = analysis["paired_resampling_sensitivity_o1"]
     paired_dbg = analysis["paired_resampling_sensitivity_debuginfo"]
+    tel_avail = bool(analysis["telemetry_available"])
 
     o1_counts: Counter[str] = Counter(x["primary_rustc_g_over_rattle"]["verdict"] for x in o1_results)
     o1_ng_counts: Counter[str] = Counter(
@@ -1438,12 +1654,6 @@ def render_markdown(analysis: dict) -> str:
     )
 
     n_cfg_o1 = len(o1_results)
-    pad1_chg = sum(1 for x in sens_pad_o1 if x["verdict_changed"])
-    pad2_chg = sum(1 for x in sens_pad_o2 if x["verdict_changed"])
-    eh1_chg = sum(1 for x in sens_eh_o1 if x["verdict_changed"])
-    eh2_chg = sum(1 for x in sens_eh_o2 if x["verdict_changed"])
-    ol1_suff = sum(1 for x in sens_ol_o1 if x["sufficient"])
-    ol2_suff = sum(1 for x in sens_ol_o2 if x["sufficient"])
     p_chg_g = sum(
         1 for x in paired_o1 if x["primary_rustc_g_over_rattle"]["verdict_changed_vs_independent"]
     )
@@ -1462,17 +1672,9 @@ def render_markdown(analysis: dict) -> str:
     w = inc["rattle_watch_body"]
     dep_gt100 = inc["rattle_inc_dep_configs_median_gt_100ms"]
 
-    ns_all = ts["narrow_load_states_all"]
-    ns_meas = ts["narrow_load_states_measured"]
-    os_all = ts["outer_load_states_all"]
-    os_meas = ts["outer_load_states_measured"]
-    km_states = ts["key_mode_load_states_measured"]
-    nc_all = ts["narrow_join_categories_all"]
-    nc_meas = ts["narrow_join_categories_measured"]
-    oc_all = ts["outer_join_categories_all"]
-    oc_meas = ts["outer_join_categories_measured"]
-
-    short_commit = analysis["source_commit"][:7] if analysis["source_commit"] != "unknown" else "unknown"
+    short_commit = (
+        analysis["source_commit"][:7] if analysis["source_commit"] != "unknown" else "unknown"
+    )
     rattle_sha = tc["rattle_sha256"][:16] + "..." if tc["rattle_sha256"] else "not recorded"
     ci_pct = int(round((1.0 - boot["alpha"]) * 100))
 
@@ -1504,8 +1706,8 @@ def render_markdown(analysis: dict) -> str:
         (
             "PREREG.md specifies flagging rows that overlap host CPU above 30% (never dropping observations) "
             f"and using {boot['n_resamples']:,}-resample {ci_pct}% bootstrap CIs. "
-            f"PREREG.md does not explicitly prescribe +/-{ts['join_pad_ms']:.0f} ms telemetry padding, "
-            f"the {ts['join_fallback_ms']:.0f} ms nearest-sample fallback, or independent vs. paired resampling. "
+            "PREREG.md does not explicitly prescribe +/-1000 ms telemetry padding, "
+            "the 5000 ms nearest-sample fallback, or independent vs. paired resampling. "
             "Those parameters are treated here as analysis choices and checked via sensitivity tables below."
         ),
         "",
@@ -1532,29 +1734,58 @@ def render_markdown(analysis: dict) -> str:
             f"- `rattle_inc_dep` configurations with median > 100 ms: {len(dep_gt100)}/{n_cfg_o1} "
             f"({dep_summary_text})."
         ),
-        (
-            f"- Internal-window Windows CPU load states (narrow, measured n={integ['measured_rows']}): "
-            f"observed_low_le_30={ns_meas.get('observed_low_le_30', 0)}, "
-            f"observed_high_gt_30={ns_meas.get('observed_high_gt_30', 0)}, "
-            f"unknown_no_internal_sample={ns_meas.get('unknown_no_internal_sample', 0)}. "
-            "Missing internal telemetry is never classified as confirmed clean."
-        ),
-        (
-            f"- Padded-window analysis choice (>{ts['host_load_threshold_pct']:.0f}% Windows CPU, +/-{ts['join_pad_ms']:.0f} ms): "
-            f"{ts['rows_flagged_gt_30_narrow']}/{integ['total_rows']} total rows "
-            f"({ts['meas_rows_flagged_gt_30_narrow']}/{integ['measured_rows']} measured) flagged. Zero observations dropped."
-        ),
-        (
-            f"- Sensitivity verdict changes vs. all-rows independent estimates: "
-            f"padded <=30% (retains unknown) O1={pad1_chg}/{n_cfg_o1}, O2={pad2_chg}/{n_cfg_o1}; "
-            f"excluding confirmed high only (retains unknown) O1={eh1_chg}/{n_cfg_o1}, O2={eh2_chg}/{n_cfg_o1}; "
-            f"paired resampling O1 primary={p_chg_g}/{n_cfg_o1}, "
-            f"`rustc_debug_nog`={p_chg_ng}/{n_cfg_o1}, `cargo_dev_cold`={p_chg_cg}/{n_cfg_o1}."
-        ),
-        (
-            f"- Genuine strict-sample-only coverage (`observed_low_le_30` only, excluding unknown rows): "
-            f"O1 sufficient in {ol1_suff}/{n_cfg_o1} configs; O2 sufficient in {ol2_suff}/{n_cfg_o1} configs."
-        ),
+    ]
+
+    if tel_avail:
+        sens_pad_o1 = analysis["telemetry_sensitivity_padded_o1"]
+        sens_pad_o2 = analysis["telemetry_sensitivity_padded_o2"]
+        sens_eh_o1 = analysis["telemetry_sensitivity_excluding_confirmed_high_o1"]
+        sens_eh_o2 = analysis["telemetry_sensitivity_excluding_confirmed_high_o2"]
+        sens_ol_o1 = analysis["telemetry_sensitivity_observed_low_only_o1"]
+        sens_ol_o2 = analysis["telemetry_sensitivity_observed_low_only_o2"]
+        pad1_chg = sum(1 for x in sens_pad_o1 if x["verdict_changed"])
+        pad2_chg = sum(1 for x in sens_pad_o2 if x["verdict_changed"])
+        eh1_chg = sum(1 for x in sens_eh_o1 if x["verdict_changed"])
+        eh2_chg = sum(1 for x in sens_eh_o2 if x["verdict_changed"])
+        ol1_avail = sum(1 for x in sens_ol_o1 if x["point_estimate_available"])
+        ol2_avail = sum(1 for x in sens_ol_o2 if x["point_estimate_available"])
+        ns_meas = ts["narrow_load_states_measured"]
+        lines += [
+            (
+                f"- Internal-window Windows CPU load states (narrow, measured n={integ['measured_rows']}): "
+                f"observed_low_le_30={ns_meas.get('observed_low_le_30', 0)}, "
+                f"observed_high_gt_30={ns_meas.get('observed_high_gt_30', 0)}, "
+                f"unknown_no_internal_sample={ns_meas.get('unknown_no_internal_sample', 0)}. "
+                "Missing internal telemetry is never classified as confirmed clean."
+            ),
+            (
+                f"- Padded-window analysis choice (>{ts['host_load_threshold_pct']:.0f}% Windows CPU, +/-{ts['join_pad_ms']:.0f} ms): "
+                f"{ts['rows_flagged_gt_30_narrow']}/{integ['total_rows']} total rows "
+                f"({ts['meas_rows_flagged_gt_30_narrow']}/{integ['measured_rows']} measured) flagged. Zero observations dropped."
+            ),
+            (
+                f"- Sensitivity verdict changes vs. all-rows independent estimates: "
+                f"padded <=30% (retains unknown) O1={pad1_chg}/{n_cfg_o1}, O2={pad2_chg}/{n_cfg_o1}; "
+                f"excluding confirmed high only (retains unknown) O1={eh1_chg}/{n_cfg_o1}, O2={eh2_chg}/{n_cfg_o1}; "
+                f"paired resampling O1 primary={p_chg_g}/{n_cfg_o1}, "
+                f"`rustc_debug_nog`={p_chg_ng}/{n_cfg_o1}, `cargo_dev_cold`={p_chg_cg}/{n_cfg_o1}."
+            ),
+            (
+                f"- Descriptive `observed_low_only` coverage (counts and point estimates only; no CIs or verdicts): "
+                f"O1 point estimates available in {ol1_avail}/{n_cfg_o1} configs; "
+                f"O2 point estimates available in {ol2_avail}/{n_cfg_o1} configs."
+            ),
+        ]
+    else:
+        lines += [
+            "- Telemetry: **unavailable** (dependent sensitivity analyses omitted; reference telemetry is never substituted).",
+            (
+                f"- Paired resampling verdict changes vs. independent estimates: "
+                f"O1 primary={p_chg_g}/{n_cfg_o1}, `rustc_debug_nog`={p_chg_ng}/{n_cfg_o1}, `cargo_dev_cold`={p_chg_cg}/{n_cfg_o1}."
+            ),
+        ]
+
+    lines += [
         "",
         "## O1: Cold Debug Build Ratios (Rust / Rattle)",
         "",
@@ -1650,120 +1881,145 @@ def render_markdown(analysis: dict) -> str:
         "",
         "## Telemetry Coverage, Load States, and Sensitivity Checks",
         "",
-        (
-            f"Run span: {ts['duration_s']} s. Windows telemetry sampling gap: {ts['win_sampling_gap']}. "
-            f"WSL2 telemetry sampling gap: {ts['wsl_sampling_gap']}. "
-            "Because Windows telemetry samples roughly once per second, short compiles usually fall between samples. "
-            "Every row is classified strictly by internal samples inside `[t0, t1]` into three mutually exclusive states: "
-            "`observed_low_le_30` (>=1 internal sample, max <= 30%), `observed_high_gt_30` (>=1 internal sample, max > 30%), "
-            "and `unknown_no_internal_sample` (0 internal samples). Unknown observations are never treated as confirmed clean."
-        ),
-        "",
-        "### Internal-Window Load States",
-        "",
-        "| Window | State | All Rows | Measured Rows |",
-        "|---|---|---:|---:|",
     ]
-    for win_label, s_all, s_meas in (("narrow", ns_all, ns_meas), ("outer", os_all, os_meas)):
-        for st in ("observed_low_le_30", "observed_high_gt_30", "unknown_no_internal_sample"):
-            lines.append(f"| {win_label} | `{st}` | {s_all.get(st, 0)} | {s_meas.get(st, 0)} |")
+    if not tel_avail:
+        lines += [
+            "Telemetry files (`telemetry/run_win.csv` and `telemetry/run_wsl.csv`) were not supplied for this run. "
+            "Telemetry status is **unavailable**, and all telemetry-dependent sensitivity tables are omitted. "
+            "Reference telemetry is never substituted.",
+        ]
+    else:
+        ns_all = ts["narrow_load_states_all"]
+        ns_meas = ts["narrow_load_states_measured"]
+        os_all = ts["outer_load_states_all"]
+        os_meas = ts["outer_load_states_measured"]
+        km_states = ts["key_mode_load_states_measured"]
+        nc_all = ts["narrow_join_categories_all"]
+        nc_meas = ts["narrow_join_categories_measured"]
+        oc_all = ts["outer_join_categories_all"]
+        oc_meas = ts["outer_join_categories_measured"]
+        sens_pad_o1 = analysis["telemetry_sensitivity_padded_o1"]
+        sens_pad_o2 = analysis["telemetry_sensitivity_padded_o2"]
+        sens_eh_o1 = analysis["telemetry_sensitivity_excluding_confirmed_high_o1"]
+        sens_eh_o2 = analysis["telemetry_sensitivity_excluding_confirmed_high_o2"]
+        sens_ol_o1 = analysis["telemetry_sensitivity_observed_low_only_o1"]
+        sens_ol_o2 = analysis["telemetry_sensitivity_observed_low_only_o2"]
 
-    lines += [
-        "",
-        "### Key-Mode Narrow Internal Load States (Measured Rows)",
-        "",
-        "| Mode | `observed_low_le_30` | `observed_high_gt_30` | `unknown_no_internal_sample` |",
-        "|---|---:|---:|---:|",
-    ]
-    for m_name, m_counts in km_states.items():
-        lines.append(
-            f"| `{m_name}` | {m_counts.get('observed_low_le_30', 0)} "
-            f"| {m_counts.get('observed_high_gt_30', 0)} "
-            f"| {m_counts.get('unknown_no_internal_sample', 0)} |"
-        )
+        lines += [
+            (
+                f"Run span: {ts['duration_s']} s. Windows telemetry sampling gap: {ts['win_sampling_gap']}. "
+                f"WSL2 telemetry sampling gap: {ts['wsl_sampling_gap']}. "
+                "Because Windows telemetry samples roughly once per second, short compiles usually fall between samples. "
+                "Every row is classified strictly by internal samples inside `[t0, t1]` into three mutually exclusive states: "
+                "`observed_low_le_30` (>=1 internal sample, max <= 30%), `observed_high_gt_30` (>=1 internal sample, max > 30%), "
+                "and `unknown_no_internal_sample` (0 internal samples). Unknown observations are never treated as confirmed clean."
+            ),
+            "",
+            "### Internal-Window Load States",
+            "",
+            "| Window | State | All Rows | Measured Rows |",
+            "|---|---|---:|---:|",
+        ]
+        for win_label, s_all, s_meas in (("narrow", ns_all, ns_meas), ("outer", os_all, os_meas)):
+            for st in ("observed_low_le_30", "observed_high_gt_30", "unknown_no_internal_sample"):
+                lines.append(f"| {win_label} | `{st}` | {s_all.get(st, 0)} | {s_meas.get(st, 0)} |")
 
-    lines += [
-        "",
-        "### Detailed Join Categories (Combining Internal State with Padded Analysis Choice)",
-        "",
-        "| Window | Category | All Rows | Measured Rows |",
-        "|---|---|---:|---:|",
-    ]
-    for win_label, c_all, c_meas in (("narrow", nc_all, nc_meas), ("outer", oc_all, oc_meas)):
-        for cat in sorted(set(c_all) | set(c_meas)):
-            lines.append(f"| {win_label} | `{cat}` | {c_all.get(cat, 0)} | {c_meas.get(cat, 0)} |")
+        lines += [
+            "",
+            "### Key-Mode Narrow Internal Load States (Measured Rows)",
+            "",
+            "| Mode | `observed_low_le_30` | `observed_high_gt_30` | `unknown_no_internal_sample` |",
+            "|---|---:|---:|---:|",
+        ]
+        for m_name, m_counts in km_states.items():
+            lines.append(
+                f"| `{m_name}` | {m_counts.get('observed_low_le_30', 0)} "
+                f"| {m_counts.get('observed_high_gt_30', 0)} "
+                f"| {m_counts.get('unknown_no_internal_sample', 0)} |"
+            )
 
-    lines += [
-        "",
-        f"- Windows CPU total (%): {ts['win_cpu_total_pct']}",
-        f"- Windows CPU perf (%): {ts['win_cpu_perf_pct']}",
-        f"- Windows queue len: {ts['win_proc_queue_len']}",
-        f"- WSL2 CPU total (%): {ts['wsl_cpu_total_pct']}",
-        f"- WSL2 steal (%): {ts['wsl_steal_pct']}",
-        "",
-        "### O1 Sensitivity: Three Telemetry Filtering Definitions",
-        "",
-        (
-            f"Distinguishes (1) padded +/-{ts['join_pad_ms']:.0f} ms neighborhood <= 30% (retains unknown rows with quiet neighborhood), "
-            "(2) excluding confirmed `observed_high_gt_30` only (explicitly retains unknown/unsampled rows), and "
-            "(3) genuine strict-sample-only (`observed_low_le_30` only, marking n=0 configurations `insufficient_data`)."
-        ),
-        "",
-        f"| Size | Layout | Cores | Padded n (R/Rt, unk R/Rt) | Padded [{ci_pct}% CI] (Verdict) | Excl. High n (R/Rt, unk R/Rt) | Excl. High [{ci_pct}% CI] (Verdict) | Obs. Low Only n (R/Rt) | Obs. Low Only [{ci_pct}% CI] (Verdict) |",
-        "|---:|---|---:|---:|---:|---:|---:|---:|---:|",
-    ]
-    for sp, se, so in zip(sens_pad_o1, sens_eh_o1, sens_ol_o1):
-        p_txt = (
-            f"{sp['ratio_retained']:.2f}x [{sp['ci95_retained'][0]:.2f}, {sp['ci95_retained'][1]:.2f}] ({sp['verdict_retained']})"
-            if sp["ratio_retained"] is not None
-            else "n/a (insufficient_data)"
-        )
-        e_txt = (
-            f"{se['ratio_retained']:.2f}x [{se['ci95_retained'][0]:.2f}, {se['ci95_retained'][1]:.2f}] ({se['verdict_retained']})"
-            if se["ratio_retained"] is not None
-            else "n/a (insufficient_data)"
-        )
-        o_txt = (
-            f"{so['ratio_observed_low']:.2f}x [{so['ci95_observed_low'][0]:.2f}, {so['ci95_observed_low'][1]:.2f}] ({so['verdict_observed_low']})"
-            if so["ratio_observed_low"] is not None
-            else "insufficient_data"
-        )
-        lines.append(
-            f"| {sp['size']} | {sp['layout']} | {sp['cores']} "
-            f"| {sp['n_rust_retained']}/{sp['n_rattle_retained']} ({sp['n_rust_unknown_retained']}/{sp['n_rattle_unknown_retained']}) | {p_txt} "
-            f"| {se['n_rust_retained']}/{se['n_rattle_retained']} ({se['n_rust_unknown_retained']}/{se['n_rattle_unknown_retained']}) | {e_txt} "
-            f"| {so['n_rust_observed_low']}/{so['n_rattle_observed_low']} | {o_txt} |"
-        )
+        lines += [
+            "",
+            "### Detailed Join Categories (Combining Internal State with Padded Analysis Choice)",
+            "",
+            "| Window | Category | All Rows | Measured Rows |",
+            "|---|---|---:|---:|",
+        ]
+        for win_label, c_all, c_meas in (("narrow", nc_all, nc_meas), ("outer", oc_all, oc_meas)):
+            for cat in sorted(set(c_all) | set(c_meas)):
+                lines.append(f"| {win_label} | `{cat}` | {c_all.get(cat, 0)} | {c_meas.get(cat, 0)} |")
 
-    lines += [
-        "",
-        "### O2 Sensitivity (`rattle_inc_body`): Three Telemetry Filtering Definitions",
-        "",
-        f"| Size | Layout | Cores | Padded n (unk) | Padded [{ci_pct}% CI] (Verdict) | Excl. High n (unk) | Excl. High [{ci_pct}% CI] (Verdict) | Obs. Low Only n | Obs. Low Only [{ci_pct}% CI] (Verdict) |",
-        "|---:|---|---:|---:|---:|---:|---:|---:|---:|",
-    ]
-    for sp, se, so in zip(sens_pad_o2, sens_eh_o2, sens_ol_o2):
-        p_txt = (
-            f"{sp['median_retained']:.2f} ms [{sp['ci95_retained'][0]:.2f}, {sp['ci95_retained'][1]:.2f}] ({sp['verdict_retained']})"
-            if sp["median_retained"] is not None
-            else "n/a (insufficient_data)"
-        )
-        e_txt = (
-            f"{se['median_retained']:.2f} ms [{se['ci95_retained'][0]:.2f}, {se['ci95_retained'][1]:.2f}] ({se['verdict_retained']})"
-            if se["median_retained"] is not None
-            else "n/a (insufficient_data)"
-        )
-        o_txt = (
-            f"{so['median_observed_low']:.2f} ms [{so['ci95_observed_low'][0]:.2f}, {so['ci95_observed_low'][1]:.2f}] ({so['verdict_observed_low']})"
-            if so["median_observed_low"] is not None
-            else "insufficient_data"
-        )
-        lines.append(
-            f"| {sp['size']} | {sp['layout']} | {sp['cores']} "
-            f"| {sp['n_retained']} ({sp['n_unknown_retained']}) | {p_txt} "
-            f"| {se['n_retained']} ({se['n_unknown_retained']}) | {e_txt} "
-            f"| {so['n_observed_low']} | {o_txt} |"
-        )
+        lines += [
+            "",
+            f"- Windows CPU total (%): {ts['win_cpu_total_pct']}",
+            f"- Windows CPU perf (%): {ts['win_cpu_perf_pct']}",
+            f"- Windows queue len: {ts['win_proc_queue_len']}",
+            f"- WSL2 CPU total (%): {ts['wsl_cpu_total_pct']}",
+            f"- WSL2 steal (%): {ts['wsl_steal_pct']}",
+            "",
+            "### O1 Sensitivity: Padded Neighborhood vs. Excluding Confirmed High vs. Descriptive Observed-Low-Only",
+            "",
+            (
+                f"Distinguishes (1) padded +/-{ts['join_pad_ms']:.0f} ms neighborhood <= 30% (retains unknown rows with quiet neighborhood), "
+                "(2) excluding confirmed `observed_high_gt_30` only (explicitly retains unknown/unsampled rows), and "
+                "(3) `observed_low_only` (descriptive only: sample counts and point estimates where available; inferential CIs and verdicts are suppressed due to sparse samples)."
+            ),
+            "",
+            f"| Size | Layout | Cores | Padded n (R/Rt, unk R/Rt) | Padded [{ci_pct}% CI] (Verdict) | Excl. High n (R/Rt, unk R/Rt) | Excl. High [{ci_pct}% CI] (Verdict) | Obs. Low Only n (R/Rt) | Obs. Low Point Est. (no CI/verdict) |",
+            "|---:|---|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+        for sp, se, so in zip(sens_pad_o1, sens_eh_o1, sens_ol_o1):
+            p_txt = (
+                f"{sp['ratio_retained']:.2f}x [{sp['ci95_retained'][0]:.2f}, {sp['ci95_retained'][1]:.2f}] ({sp['verdict_retained']})"
+                if sp["ratio_retained"] is not None
+                else "n/a (insufficient_data)"
+            )
+            e_txt = (
+                f"{se['ratio_retained']:.2f}x [{se['ci95_retained'][0]:.2f}, {se['ci95_retained'][1]:.2f}] ({se['verdict_retained']})"
+                if se["ratio_retained"] is not None
+                else "n/a (insufficient_data)"
+            )
+            o_txt = (
+                f"{so['ratio_observed_low']:.2f}x"
+                if so["ratio_observed_low"] is not None
+                else "n/a"
+            )
+            lines.append(
+                f"| {sp['size']} | {sp['layout']} | {sp['cores']} "
+                f"| {sp['n_rust_retained']}/{sp['n_rattle_retained']} ({sp['n_rust_unknown_retained']}/{sp['n_rattle_unknown_retained']}) | {p_txt} "
+                f"| {se['n_rust_retained']}/{se['n_rattle_retained']} ({se['n_rust_unknown_retained']}/{se['n_rattle_unknown_retained']}) | {e_txt} "
+                f"| {so['n_rust_observed_low']}/{so['n_rattle_observed_low']} | {o_txt} |"
+            )
+
+        lines += [
+            "",
+            "### O2 Sensitivity (`rattle_inc_body`): Padded Neighborhood vs. Excluding Confirmed High vs. Descriptive Observed-Low-Only",
+            "",
+            f"| Size | Layout | Cores | Padded n (unk) | Padded [{ci_pct}% CI] (Verdict) | Excl. High n (unk) | Excl. High [{ci_pct}% CI] (Verdict) | Obs. Low Only n | Obs. Low Point Est. (no CI/verdict) |",
+            "|---:|---|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+        for sp, se, so in zip(sens_pad_o2, sens_eh_o2, sens_ol_o2):
+            p_txt = (
+                f"{sp['median_retained']:.2f} ms [{sp['ci95_retained'][0]:.2f}, {sp['ci95_retained'][1]:.2f}] ({sp['verdict_retained']})"
+                if sp["median_retained"] is not None
+                else "n/a (insufficient_data)"
+            )
+            e_txt = (
+                f"{se['median_retained']:.2f} ms [{se['ci95_retained'][0]:.2f}, {se['ci95_retained'][1]:.2f}] ({se['verdict_retained']})"
+                if se["median_retained"] is not None
+                else "n/a (insufficient_data)"
+            )
+            o_txt = (
+                f"{so['median_observed_low_ms']:.2f} ms"
+                if so["median_observed_low_ms"] is not None
+                else "n/a"
+            )
+            lines.append(
+                f"| {sp['size']} | {sp['layout']} | {sp['cores']} "
+                f"| {sp['n_retained']} ({sp['n_unknown_retained']}) | {p_txt} "
+                f"| {se['n_retained']} ({se['n_unknown_retained']}) | {e_txt} "
+                f"| {so['n_observed_low']} | {o_txt} |"
+            )
 
     lines += [
         "",
@@ -1865,7 +2121,7 @@ def main() -> int:
         "--data-dir",
         type=Path,
         default=DEFAULT_DATA_DIR,
-        help="Study directory containing raw/, telemetry/, and optional logs/preflight.json",
+        help="Study directory containing raw/, optional telemetry/, and optional logs/preflight.json",
     )
     ap.add_argument(
         "--out-dir",
@@ -1881,7 +2137,12 @@ def main() -> int:
     ap.add_argument(
         "--update",
         action="store_true",
-        help="Write regenerated outputs into --data-dir",
+        help="Allow overwriting derived output files in --out-dir or --data-dir",
+    )
+    ap.add_argument(
+        "--require-telemetry",
+        action="store_true",
+        help="Fail if telemetry/run_win.csv and telemetry/run_wsl.csv are absent",
     )
     ap.add_argument("--n-boot", type=int, default=N_BOOT)
     ap.add_argument("--boot-seed", type=int, default=BOOT_SEED)
@@ -1889,7 +2150,10 @@ def main() -> int:
 
     data_dir = args.data_dir.resolve()
     annotated_csv, analysis, analysis_md = analyze(
-        data_dir, n_boot=args.n_boot, boot_seed=args.boot_seed
+        data_dir,
+        n_boot=args.n_boot,
+        boot_seed=args.boot_seed,
+        require_telemetry=args.require_telemetry,
     )
     analysis_json = json.dumps(analysis, indent=2) + "\n"
 
@@ -1925,6 +2189,8 @@ def main() -> int:
 
     if args.out_dir is not None:
         target = args.out_dir.resolve()
+        if target.exists() and not target.is_dir():
+            raise SystemExit(f"Output path exists and is not a directory: {target}")
         if target == data_dir and not args.update:
             raise SystemExit(
                 f"Refusing to overwrite reference outputs in {data_dir} without --update. "
@@ -1935,21 +2201,35 @@ def main() -> int:
     else:
         raise SystemExit("Specify --check (read-only), --out-dir <path>, or --update.")
 
+    existing = [name for name in OUTPUT_FILENAMES if (target / name).exists()]
+    if existing and not args.update:
+        raise SystemExit(
+            f"Refusing to overwrite existing output file(s) in {target}: {', '.join(existing)}. "
+            "Pass a fresh --out-dir or specify --update."
+        )
+
     target.mkdir(parents=True, exist_ok=True)
     for name, text in outputs.items():
         (target / name).write_bytes(text.encode("utf-8"))
 
     ts = analysis["telemetry_run_span"]
-    ns = ts["narrow_load_states_measured"]
-    ol1 = sum(1 for x in analysis["telemetry_sensitivity_observed_low_only_o1"] if x["sufficient"])
-    ol2 = sum(1 for x in analysis["telemetry_sensitivity_observed_low_only_o2"] if x["sufficient"])
     print(f"Wrote {', '.join(outputs)} to {target}")
-    print(
-        f"Narrow measured states: low={ns.get('observed_low_le_30', 0)}, "
-        f"high={ns.get('observed_high_gt_30', 0)}, "
-        f"unknown={ns.get('unknown_no_internal_sample', 0)}"
-    )
-    print(f"Observed-low-only sufficient configs: O1={ol1}/16 O2={ol2}/16")
+    if analysis["telemetry_available"]:
+        ns = ts["narrow_load_states_measured"]
+        ol1 = sum(
+            1 for x in analysis["telemetry_sensitivity_observed_low_only_o1"] if x["point_estimate_available"]
+        )
+        ol2 = sum(
+            1 for x in analysis["telemetry_sensitivity_observed_low_only_o2"] if x["point_estimate_available"]
+        )
+        print(
+            f"Narrow measured states: low={ns.get('observed_low_le_30', 0)}, "
+            f"high={ns.get('observed_high_gt_30', 0)}, "
+            f"unknown={ns.get('unknown_no_internal_sample', 0)}"
+        )
+        print(f"Descriptive observed_low_only point estimates available: O1={ol1}/16 O2={ol2}/16")
+    else:
+        print("Telemetry: unavailable (dependent sensitivity analyses omitted)")
     return 0
 
 

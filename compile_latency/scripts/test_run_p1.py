@@ -110,6 +110,37 @@ class TestCpuSpecParsing(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 p1.run_wrapped(Path("/bin/true"), "0", ["echo"])
 
+    def test_ensure_measure_rss_rebuilds_fresh_and_uses_run_scratch(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            src = td_p / "measure_rss.c"
+            src.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            run_scratch = td_p / "run_unique_123"
+            stale = run_scratch / "bin" / "measure_rss"
+            stale.parent.mkdir(parents=True, exist_ok=True)
+            stale.write_bytes(b"stale")
+            calls = []
+
+            def fake_run(cmd, check=False):
+                calls.append(cmd)
+                Path(cmd[cmd.index("-o") + 1]).write_bytes(b"fresh")
+
+            with patch.object(p1.subprocess, "run", side_effect=fake_run):
+                out = p1.ensure_measure_rss(run_scratch, src)
+            self.assertEqual(out, stale)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][:2], ["gcc", "-O2"])
+            self.assertEqual(stale.read_bytes(), b"fresh")
+
+            # Confirm main() passes run_scratch (not shared args.scratch_dir) to ensure_measure_rss
+            runner_src = (HERE / "run_p1.py").read_text(encoding="utf-8")
+            self.assertIn("ensure_measure_rss(run_scratch, args.measure_rss_src)", runner_src)
+            self.assertNotIn("ensure_measure_rss(args.scratch_dir, args.measure_rss_src)", runner_src)
+
+            # Missing source fails explicitly
+            with self.assertRaises(FileNotFoundError):
+                p1.ensure_measure_rss(td_p / "other", td_p / "does_not_exist.c")
+
 
 class TestMeasurementLockAndCollisions(unittest.TestCase):
     def test_atomic_lock_exclusivity_under_thread_and_process_contention(self):

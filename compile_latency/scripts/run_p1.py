@@ -418,12 +418,14 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def ensure_measure_rss(scratch_dir: Path, src_path: Path) -> Path:
-    bin_dir = scratch_dir / "bin"
+def ensure_measure_rss(run_scratch: Path, src_path: Path) -> Path:
+    if not src_path.is_file():
+        raise FileNotFoundError(f"measure_rss source not found: {src_path}")
+    bin_dir = run_scratch / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     wrap_bin = bin_dir / "measure_rss"
-    if not wrap_bin.exists():
-        subprocess.run(["gcc", "-O2", str(src_path), "-o", str(wrap_bin)], check=True)
+    # Always compile fresh inside the unique run scratch directory to avoid stale wrappers.
+    subprocess.run(["gcc", "-O2", str(src_path), "-o", str(wrap_bin)], check=True)
     return wrap_bin
 
 
@@ -1307,7 +1309,7 @@ def main():
         print(f"[scratch] using {run_scratch}", flush=True)
         print(f"[stage] outputs staged in {stage_out} -> {out_dir}", flush=True)
 
-        wrap_bin = ensure_measure_rss(args.scratch_dir, args.measure_rss_src)
+        wrap_bin = ensure_measure_rss(run_scratch, args.measure_rss_src)
 
         rustc_ver = subprocess.check_output(["rustc", "--version"], env=env_with_toolchains(), text=True).strip()
         cargo_ver = subprocess.check_output(["cargo", "--version"], env=env_with_toolchains(), text=True).strip()

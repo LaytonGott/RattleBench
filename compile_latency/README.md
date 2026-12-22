@@ -70,13 +70,14 @@ Programs are deterministic, synthetic, single-crate Rust 2024 sources accepted i
 - **Persistent compiler sessions:** `rattle_inc_noop_overhead`, `rattle_inc_body`, `rattle_inc_dep`, and `rattle_watch_body` keep a single Rattle compiler process alive across the edit. Cold modes spawn a new process per build.
 - **Cargo invocation overhead:** `cargo_dev_cold`, `cargo_dev_inc_body`, `cargo_dev_inc_dep`, and `cargo_release_cold` invoke `cargo build --offline` per measurement and therefore include Cargo driver overhead absent from direct `rustc` and persistent Rattle sessions.
 - **Timing boundaries:** `rattle_inc_*` measures trigger (`\n` write) to unbuffered `ok\n` (`wall_ns == compiler_wall_ns`), excluding edit `fsync`; `edit_to_bin_ns` adds `fsync`. `rattle_watch_body` starts timing before `write_fsync` (`wall_ns == edit_to_bin_ns`) and includes watch polling delay.
-- **Telemetry join window and load states:** Windows CPU telemetry samples roughly once per second, so short compiles usually fall between samples. Every observation is classified strictly by internal samples inside `[start_epoch_ms, end_epoch_ms]` as `observed_low_le_30`, `observed_high_gt_30`, or `unknown_no_internal_sample`; missing internal telemetry is never classified as confirmed clean. `PREREG.md` specifies flagging rows overlapping host CPU above 30% without dropping observations, but does not prescribe `+/-1,000 ms` padding or a `5,000 ms` fallback; those are documented as analysis choices. [ANALYSIS.md](ANALYSIS.md) reports three distinct sensitivity views: padded neighborhood `<= 30%` (retains unknown rows), excluding confirmed `observed_high_gt_30` only (retains unknown rows), and genuine strict-sample-only (`observed_low_le_30` only, marking `n=0` configurations `insufficient_data`).
+- **Telemetry join window and load states:** Windows CPU telemetry samples roughly once per second, so short compiles usually fall between samples. Every observation is classified strictly by internal samples inside `[start_epoch_ms, end_epoch_ms]` as `observed_low_le_30`, `observed_high_gt_30`, or `unknown_no_internal_sample`; missing internal telemetry is never classified as confirmed clean. `PREREG.md` specifies flagging rows overlapping host CPU above 30% without dropping observations, but does not prescribe `+/-1,000 ms` padding or a `5,000 ms` fallback; those are documented as analysis choices. [ANALYSIS.md](ANALYSIS.md) reports three distinct sensitivity views: padded neighborhood `<= 30%` (retains unknown rows), excluding confirmed `observed_high_gt_30` only (retains unknown rows), and descriptive `observed_low_only` (sample counts and point estimates where available; inferential CIs and verdicts are suppressed). When both telemetry CSVs are absent for a local run, `analyze_p1.py` marks telemetry unavailable and omits dependent sensitivity sections; reference telemetry is never substituted. Incomplete or malformed telemetry is rejected.
+- **`measure_rss` build isolation:** `run_p1.py` compiles `scripts/measure_rss.c` fresh inside each unique run scratch directory so stale compiled wrappers are never reused.
 - **Paired vs independent bootstrap:** `PREREG.md` specifies 5,000-resample 95% bootstrap CIs without prescribing independent vs. paired resampling; both are reported in [ANALYSIS.md](ANALYSIS.md) as analysis choices, with borderline intervals verified on unrounded floats.
 - **Virtualization and resource accounting:** executed under WSL2 (Ubuntu on i9-12900K), hiding physical P/E-core placement, `cpufreq`, and hardware PMU counters. `wait4` `rusage` covers child processes of `measure_rss`; persistent sessions report PID-only `/proc/<pid>/stat` CPU deltas and session-wide `VmHWM`.
 
 ## Reproducing the Official Matrix
 
-No additional timed runs are performed by CI. On Linux/WSL2 with Rattle and Rust `1.100.1` installed, the official matrix command is:
+No additional timed runs are performed by CI. On Linux/WSL2 with Rattle and Rust `1.100.1` installed, write `run_p1.py` directly into `runs/p1_local/raw` so its output matches `analyze_p1.py`'s canonical `--data-dir` input layout:
 
 ```bash
 python3 compile_latency/scripts/run_p1.py \
@@ -89,7 +90,14 @@ python3 compile_latency/scripts/run_p1.py \
   --seed 20261220 \
   --include-watch \
   --label official \
-  --out-dir runs/p1_local
+  --out-dir runs/p1_local/raw
+
+# Analyze without telemetry (marks telemetry unavailable; omits dependent sensitivity):
+python3 compile_latency/scripts/analyze_p1.py \
+  --data-dir runs/p1_local \
+  --out-dir runs/p1_local_analysis
 ```
 
-Use `;` to separate multiple `cores:cpulist` entries in `--cpu-spec` (or repeat `--cpu-spec`). `run_p1.py` refuses non-empty `--out-dir` targets and requires a `--wait-lock` path when `--label official` is set (default: `runs/MEASUREMENT_LOCK`).
+If you collected matching telemetry during the run, place both `run_win.csv` and `run_wsl.csv` under `runs/p1_local/telemetry/` before running `analyze_p1.py` (never copy reference telemetry from `compile_latency/telemetry/`). Pass `--require-telemetry` to fail if telemetry files are absent.
+
+Use `;` to separate multiple `cores:cpulist` entries in `--cpu-spec` (or repeat `--cpu-spec`). `run_p1.py` refuses non-empty `--out-dir` targets and requires a `--wait-lock` path when `--label official` is set (default: `runs/MEASUREMENT_LOCK`). `analyze_p1.py` refuses to overwrite existing output files in `--out-dir` unless `--update` is passed.

@@ -193,7 +193,7 @@ class TestAnalyzeP1(unittest.TestCase):
         self.assertFalse(r_gap["strict_flag"])
         self.assertFalse(r_gap["padded_flag"])
 
-    def test_observed_low_only_marks_unsampled_configs_insufficient_and_differs_from_excl_high(self):
+    def test_observed_low_only_is_descriptive_only_without_ci_or_verdict(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             make_synthetic_dataset(root)
@@ -201,7 +201,7 @@ class TestAnalyzeP1(unittest.TestCase):
 
             # In synthetic fixture: rep=0 rustc_debug_g has observed_high (cpu=45),
             # rep=1 has unknown internal (cpu=42 in +/-1000ms halo), rep=2 has observed_low (cpu=10),
-            # rep=3 has unknown internal. rattle_debug_cold has 0 observed_low rows -> insufficient_data.
+            # rep=3 has unknown internal. rattle_debug_cold has 0 observed_low rows.
             eh_o1 = analysis["telemetry_sensitivity_excluding_confirmed_high_o1"][0]
             ol_o1 = analysis["telemetry_sensitivity_observed_low_only_o1"][0]
             ol_o2 = analysis["telemetry_sensitivity_observed_low_only_o2"][0]
@@ -209,15 +209,158 @@ class TestAnalyzeP1(unittest.TestCase):
             self.assertEqual(eh_o1["n_rust_unknown_retained"], 2)
             self.assertEqual(eh_o1["n_rattle_unknown_retained"], 4)
             self.assertEqual(eh_o1["n_rust_retained"], 3)
+
             self.assertEqual(ol_o1["n_rust_observed_low"], 1)
             self.assertEqual(ol_o1["n_rattle_observed_low"], 0)
-            self.assertFalse(ol_o1["sufficient"])
-            self.assertEqual(ol_o1["verdict_observed_low"], "insufficient_data")
+            self.assertFalse(ol_o1["point_estimate_available"])
+            self.assertIsNone(ol_o1["ratio_observed_low"])
+            self.assertEqual(ol_o1["reporting_scope"], "descriptive_only_no_ci_or_verdict")
+            self.assertNotIn("ci95_observed_low", ol_o1)
+            self.assertNotIn("verdict_observed_low", ol_o1)
+
             self.assertEqual(ol_o2["n_observed_low"], 0)
-            self.assertFalse(ol_o2["sufficient"])
-            self.assertEqual(ol_o2["verdict_observed_low"], "insufficient_data")
-            self.assertIn("insufficient_data", md_txt)
+            self.assertFalse(ol_o2["point_estimate_available"])
+            self.assertIsNone(ol_o2["median_observed_low_ms"])
+            self.assertEqual(ol_o2["reporting_scope"], "descriptive_only_no_ci_or_verdict")
+            self.assertNotIn("ci95_observed_low", ol_o2)
+            self.assertNotIn("verdict_observed_low", ol_o2)
             self.assertIn("unknown_no_internal_sample", md_txt)
+            self.assertIn("no CI/verdict", md_txt)
+
+    def test_fresh_run_roundtrip_without_telemetry_and_no_reference_substitution(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "local_run"
+            out_dir = Path(td) / "local_analysis"
+            make_synthetic_dataset(root, label="fresh_local_no_tel", source_commit="1111222233334444")
+            # Remove telemetry directory completely to simulate a run without telemetry capture
+            for p in (root / "telemetry").glob("*"):
+                p.unlink()
+            (root / "telemetry").rmdir()
+
+            # Write summary.json just as run_p1.py writes into raw/
+            (root / "raw" / "summary.json").write_text(
+                json.dumps({"label": "fresh_local_no_tel", "summary": []}) + "\n", encoding="utf-8"
+            )
+
+            proc = subprocess.run(
+                [
+                    sys.executable, str(HERE / "analyze_p1.py"),
+                    "--data-dir", str(root),
+                    "--out-dir", str(out_dir),
+                    "--n-boot", "80",
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
+            analysis = json.loads((out_dir / "analysis.json").read_text(encoding="utf-8"))
+            self.assertFalse(analysis["telemetry_available"])
+            self.assertEqual(analysis["telemetry_run_span"]["status"], "unavailable")
+            self.assertIsNone(analysis["telemetry_sensitivity_padded_o1"])
+            self.assertIsNone(analysis["telemetry_sensitivity_excluding_confirmed_high_o1"])
+            self.assertIsNone(analysis["telemetry_sensitivity_observed_low_only_o1"])
+            md = (out_dir / "ANALYSIS.md").read_text(encoding="utf-8")
+            self.assertIn("unavailable", md)
+            self.assertIn("Reference telemetry is never substituted", md)
+            self.assertNotIn("1619.7", md)  # Never substitutes reference run duration
+
+            # Re-running without --update refuses to overwrite existing output files
+            proc_ow = subprocess.run(
+                [
+                    sys.executable, str(HERE / "analyze_p1.py"),
+                    "--data-dir", str(root),
+                    "--out-dir", str(out_dir),
+                    "--n-boot", "80",
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            self.assertNotEqual(proc_ow.returncode, 0)
+            self.assertIn("Refusing to overwrite existing output file", proc_ow.stderr)
+
+            # --require-telemetry fails when telemetry is absent
+            proc_req = subprocess.run(
+                [
+                    sys.executable, str(HERE / "analyze_p1.py"),
+                    "--data-dir", str(root),
+                    "--out-dir", str(Path(td) / "should_not_exist"),
+                    "--require-telemetry",
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            self.assertNotEqual(proc_req.returncode, 0)
+            self.assertIn("Required telemetry files not found", proc_req.stderr)
+
+    def test_rejects_incomplete_and_malformed_telemetry(self):
+        # 1. Partial telemetry (only run_win.csv present)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            make_synthetic_dataset(root)
+            (root / "telemetry" / "run_wsl.csv").unlink()
+            with self.assertRaisesRegex(ValueError, "Incomplete telemetry"):
+                ap.analyze(root, n_boot=50)
+
+        # 2. Empty telemetry file (header only)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            make_synthetic_dataset(root)
+            (root / "telemetry" / "run_win.csv").write_text(
+                "epoch_ms,cpu_total_pct,cpu_perf_pct,proc_queue_len,avail_mem_mb\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "zero data rows"):
+                ap.analyze(root, n_boot=50)
+
+        # 3. Malformed / non-finite metric cell
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            make_synthetic_dataset(root)
+            p = root / "telemetry" / "run_win.csv"
+            txt = p.read_text(encoding="utf-8").replace("45.0", "NaN", 1)
+            p.write_text(txt, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "non-finite"):
+                ap.analyze(root, n_boot=50)
+
+    def test_enforces_integrity_before_analysis(self):
+        def mutate_csv(root: Path, fn):
+            p = root / "raw" / "results.csv"
+            with p.open(encoding="utf-8") as f:
+                rdr = csv.DictReader(f)
+                fields = list(rdr.fieldnames)
+                rows = list(rdr)
+            fn(rows)
+            write_csv(p, fields, rows)
+
+        cases = [
+            ("non-zero exit_code", lambda rs: rs[0].__setitem__("exit_code", "1"), "exit_code"),
+            ("failed run_check", lambda rs: rs[0].__setitem__("run_check", "FAIL"), "run_check"),
+            ("missing checksum", lambda rs: rs[0].__setitem__("actual_checksum", ""), "missing checksum"),
+            ("mismatched checksum", lambda rs: rs[0].__setitem__("actual_checksum", "dead"), "checksum mismatch"),
+            ("wrong cpu_list", lambda rs: rs[0].__setitem__("cpu_list", "9"), "CPU mapping mismatch"),
+            ("zero wall_ns", lambda rs: rs[0].__setitem__("wall_ns", "0"), "Invalid timing"),
+            ("negative fsync_ns", lambda rs: rs[0].__setitem__("fsync_ns", "-1"), "Invalid negative timing"),
+            ("e2b < fsync", lambda rs: rs[0].__setitem__("fsync_ns", "999999999999"), "Inconsistent timing"),
+            ("unexpected mode", lambda rs: rs[0].__setitem__("mode", "bogus_mode"), "Unexpected mode"),
+            ("wrong rep id", lambda rs: rs[0].__setitem__("rep", "9"), "Invalid measured rep IDs"),
+            ("bad epoch order", lambda rs: rs[0].__setitem__("start_epoch_ms", str(int(rs[0]["end_epoch_ms"]) + 10)), "Invalid epoch window"),
+        ]
+        for label, mutator, regex in cases:
+            with self.subTest(case=label):
+                with tempfile.TemporaryDirectory() as td:
+                    root = Path(td)
+                    make_synthetic_dataset(root)
+                    mutate_csv(root, mutator)
+                    with self.assertRaisesRegex(ValueError, regex):
+                        ap.analyze(root, n_boot=50)
+
+        # Incomplete configuration (drop one row, update expected_total_rows doesn't match matrix)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            make_synthetic_dataset(root)
+            meta_path = root / "raw" / "env_meta.json"
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta["expected_total_rows"] = meta["expected_total_rows"] - 1
+            meta_path.write_text(json.dumps(meta), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "does not match matrix total"):
+                ap.analyze(root, n_boot=50)
 
     def test_unrounded_borderline_verdict_distinguished_from_rounding(self):
         # Unrounded upper bound 9.999545 is strictly < 10.0 (not_met), though 2dp/3dp round to 10.00/10.000

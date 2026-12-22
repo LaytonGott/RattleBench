@@ -19,7 +19,7 @@ PREREG.md specifies flagging rows that overlap host CPU above 30% (never droppin
 - Internal-window Windows CPU load states (narrow, measured n=2080): observed_low_le_30=514, observed_high_gt_30=110, unknown_no_internal_sample=1456. Missing internal telemetry is never classified as confirmed clean.
 - Padded-window analysis choice (>30% Windows CPU, +/-1000 ms): 636/2496 total rows (572/2080 measured) flagged. Zero observations dropped.
 - Sensitivity verdict changes vs. all-rows independent estimates: padded <=30% (retains unknown) O1=0/16, O2=0/16; excluding confirmed high only (retains unknown) O1=0/16, O2=0/16; paired resampling O1 primary=0/16, `rustc_debug_nog`=0/16, `cargo_dev_cold`=2/16.
-- Genuine strict-sample-only coverage (`observed_low_le_30` only, excluding unknown rows): O1 sufficient in 6/16 configs; O2 sufficient in 1/16 configs.
+- Descriptive `observed_low_only` coverage (counts and point estimates only; no CIs or verdicts): O1 point estimates available in 6/16 configs; O2 point estimates available in 1/16 configs.
 
 ## O1: Cold Debug Build Ratios (Rust / Rattle)
 
@@ -151,49 +151,49 @@ Run span: 1619.7 s. Windows telemetry sampling gap: {'n_intervals': 1567, 'min_m
 - WSL2 CPU total (%): {'n': 1616, 'min': 2.991, 'median': 4.203, 'mean': 4.81, 'p90': 6.367, 'max': 15.98}
 - WSL2 steal (%): {'n': 1616, 'min': 0.0, 'median': 0.0, 'mean': 0.0, 'p90': 0.0, 'max': 0.0}
 
-### O1 Sensitivity: Three Telemetry Filtering Definitions
+### O1 Sensitivity: Padded Neighborhood vs. Excluding Confirmed High vs. Descriptive Observed-Low-Only
 
-Distinguishes (1) padded +/-1000 ms neighborhood <= 30% (retains unknown rows with quiet neighborhood), (2) excluding confirmed `observed_high_gt_30` only (explicitly retains unknown/unsampled rows), and (3) genuine strict-sample-only (`observed_low_le_30` only, marking n=0 configurations `insufficient_data`).
+Distinguishes (1) padded +/-1000 ms neighborhood <= 30% (retains unknown rows with quiet neighborhood), (2) excluding confirmed `observed_high_gt_30` only (explicitly retains unknown/unsampled rows), and (3) `observed_low_only` (descriptive only: sample counts and point estimates where available; inferential CIs and verdicts are suppressed due to sparse samples).
 
-| Size | Layout | Cores | Padded n (R/Rt, unk R/Rt) | Padded [95% CI] (Verdict) | Excl. High n (R/Rt, unk R/Rt) | Excl. High [95% CI] (Verdict) | Obs. Low Only n (R/Rt) | Obs. Low Only [95% CI] (Verdict) |
+| Size | Layout | Cores | Padded n (R/Rt, unk R/Rt) | Padded [95% CI] (Verdict) | Excl. High n (R/Rt, unk R/Rt) | Excl. High [95% CI] (Verdict) | Obs. Low Only n (R/Rt) | Obs. Low Point Est. (no CI/verdict) |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|
-| 1000 | multi | 1 | 10/10 (10/10) | 6.41x [6.15, 6.79] (not_met) | 10/10 (10/10) | 6.41x [6.14, 6.77] (not_met) | 0/0 | insufficient_data |
-| 1000 | multi | 8 | 10/10 (9/10) | 5.88x [5.64, 6.16] (not_met) | 10/10 (9/10) | 5.88x [5.65, 6.16] (not_met) | 1/0 | insufficient_data |
-| 1000 | single | 1 | 8/8 (7/8) | 6.62x [6.02, 6.86] (not_met) | 9/10 (8/10) | 6.54x [6.08, 6.91] (not_met) | 1/0 | insufficient_data |
-| 1000 | single | 8 | 8/8 (8/8) | 5.66x [5.30, 6.12] (not_met) | 10/10 (10/10) | 5.78x [5.35, 6.27] (not_met) | 0/0 | insufficient_data |
-| 5000 | multi | 1 | 5/6 (3/6) | 8.60x [8.20, 8.94] (not_met) | 10/10 (7/10) | 8.49x [8.18, 8.89] (not_met) | 3/0 | insufficient_data |
-| 5000 | multi | 8 | 7/7 (5/7) | 7.89x [7.42, 8.50] (not_met) | 10/10 (7/10) | 7.97x [7.70, 8.50] (not_met) | 3/0 | insufficient_data |
-| 5000 | single | 1 | 6/7 (4/7) | 8.14x [7.91, 8.83] (not_met) | 10/10 (7/10) | 8.18x [7.95, 8.68] (not_met) | 3/0 | insufficient_data |
-| 5000 | single | 8 | 2/5 (1/4) | 8.73x [8.25, 9.15] (not_met) | 8/10 (7/9) | 8.63x [8.15, 9.18] (not_met) | 1/1 | 8.22x [8.22, 8.22] (not_met) |
-| 20000 | multi | 1 | 9/10 (2/10) | 9.75x [9.12, 10.21] (inconclusive) | 10/10 (3/10) | 9.81x [9.12, 10.27] (inconclusive) | 7/0 | insufficient_data |
-| 20000 | multi | 8 | 10/10 (4/10) | 13.69x [12.83, 14.55] (met) | 10/10 (4/10) | 13.69x [12.96, 14.55] (met) | 6/0 | insufficient_data |
-| 20000 | single | 1 | 6/9 (4/9) | 9.78x [9.40, 10.55] (inconclusive) | 9/10 (5/10) | 9.80x [9.57, 10.23] (inconclusive) | 4/0 | insufficient_data |
-| 20000 | single | 8 | 5/2 (0/1) | 17.25x [16.58, 17.97] (met) | 6/10 (0/9) | 16.95x [16.32, 17.48] (met) | 6/1 | 17.17x [16.77, 17.71] (met) |
-| 50000 | multi | 1 | 9/10 (0/8) | 10.13x [9.70, 11.30] (inconclusive) | 9/10 (0/8) | 10.13x [9.70, 11.35] (inconclusive) | 9/2 | 9.45x [8.69, 11.05] (inconclusive) |
-| 50000 | multi | 8 | 3/6 (0/6) | 17.24x [16.24, 18.10] (met) | 6/10 (0/9) | 17.84x [16.82, 18.48] (met) | 6/1 | 14.59x [14.13, 14.88] (met) |
-| 50000 | single | 1 | 10/10 (0/8) | 10.33x [9.88, 10.85] (inconclusive) | 10/10 (0/8) | 10.33x [9.88, 10.84] (inconclusive) | 10/2 | 10.04x [9.52, 10.81] (inconclusive) |
-| 50000 | single | 8 | 3/7 (0/5) | 22.14x [20.50, 22.97] (met) | 8/10 (0/8) | 21.79x [20.50, 22.80] (met) | 8/2 | 21.86x [20.86, 23.10] (met) |
+| 1000 | multi | 1 | 10/10 (10/10) | 6.41x [6.15, 6.79] (not_met) | 10/10 (10/10) | 6.41x [6.14, 6.77] (not_met) | 0/0 | n/a |
+| 1000 | multi | 8 | 10/10 (9/10) | 5.88x [5.64, 6.16] (not_met) | 10/10 (9/10) | 5.88x [5.65, 6.16] (not_met) | 1/0 | n/a |
+| 1000 | single | 1 | 8/8 (7/8) | 6.62x [6.02, 6.86] (not_met) | 9/10 (8/10) | 6.54x [6.08, 6.91] (not_met) | 1/0 | n/a |
+| 1000 | single | 8 | 8/8 (8/8) | 5.66x [5.30, 6.12] (not_met) | 10/10 (10/10) | 5.78x [5.35, 6.27] (not_met) | 0/0 | n/a |
+| 5000 | multi | 1 | 5/6 (3/6) | 8.60x [8.20, 8.94] (not_met) | 10/10 (7/10) | 8.49x [8.18, 8.89] (not_met) | 3/0 | n/a |
+| 5000 | multi | 8 | 7/7 (5/7) | 7.89x [7.42, 8.50] (not_met) | 10/10 (7/10) | 7.97x [7.70, 8.50] (not_met) | 3/0 | n/a |
+| 5000 | single | 1 | 6/7 (4/7) | 8.14x [7.91, 8.83] (not_met) | 10/10 (7/10) | 8.18x [7.95, 8.68] (not_met) | 3/0 | n/a |
+| 5000 | single | 8 | 2/5 (1/4) | 8.73x [8.25, 9.15] (not_met) | 8/10 (7/9) | 8.63x [8.15, 9.18] (not_met) | 1/1 | 8.22x |
+| 20000 | multi | 1 | 9/10 (2/10) | 9.75x [9.12, 10.21] (inconclusive) | 10/10 (3/10) | 9.81x [9.12, 10.27] (inconclusive) | 7/0 | n/a |
+| 20000 | multi | 8 | 10/10 (4/10) | 13.69x [12.83, 14.55] (met) | 10/10 (4/10) | 13.69x [12.96, 14.55] (met) | 6/0 | n/a |
+| 20000 | single | 1 | 6/9 (4/9) | 9.78x [9.40, 10.55] (inconclusive) | 9/10 (5/10) | 9.80x [9.57, 10.23] (inconclusive) | 4/0 | n/a |
+| 20000 | single | 8 | 5/2 (0/1) | 17.25x [16.58, 17.97] (met) | 6/10 (0/9) | 16.95x [16.32, 17.48] (met) | 6/1 | 17.17x |
+| 50000 | multi | 1 | 9/10 (0/8) | 10.13x [9.70, 11.30] (inconclusive) | 9/10 (0/8) | 10.13x [9.70, 11.35] (inconclusive) | 9/2 | 9.45x |
+| 50000 | multi | 8 | 3/6 (0/6) | 17.24x [16.24, 18.10] (met) | 6/10 (0/9) | 17.84x [16.82, 18.48] (met) | 6/1 | 14.59x |
+| 50000 | single | 1 | 10/10 (0/8) | 10.33x [9.88, 10.85] (inconclusive) | 10/10 (0/8) | 10.33x [9.88, 10.84] (inconclusive) | 10/2 | 10.04x |
+| 50000 | single | 8 | 3/7 (0/5) | 22.14x [20.50, 22.97] (met) | 8/10 (0/8) | 21.79x [20.50, 22.80] (met) | 8/2 | 21.86x |
 
-### O2 Sensitivity (`rattle_inc_body`): Three Telemetry Filtering Definitions
+### O2 Sensitivity (`rattle_inc_body`): Padded Neighborhood vs. Excluding Confirmed High vs. Descriptive Observed-Low-Only
 
-| Size | Layout | Cores | Padded n (unk) | Padded [95% CI] (Verdict) | Excl. High n (unk) | Excl. High [95% CI] (Verdict) | Obs. Low Only n | Obs. Low Only [95% CI] (Verdict) |
+| Size | Layout | Cores | Padded n (unk) | Padded [95% CI] (Verdict) | Excl. High n (unk) | Excl. High [95% CI] (Verdict) | Obs. Low Only n | Obs. Low Point Est. (no CI/verdict) |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|
-| 1000 | multi | 1 | 8 (8) | 1.46 ms [1.44, 1.56] (met) | 10 (10) | 1.48 ms [1.44, 1.54] (met) | 0 | insufficient_data |
-| 1000 | multi | 8 | 10 (10) | 1.66 ms [1.57, 1.81] (met) | 10 (10) | 1.66 ms [1.57, 1.81] (met) | 0 | insufficient_data |
-| 1000 | single | 1 | 8 (8) | 1.60 ms [1.52, 1.66] (met) | 10 (10) | 1.58 ms [1.52, 1.66] (met) | 0 | insufficient_data |
-| 1000 | single | 8 | 9 (9) | 1.79 ms [1.66, 1.99] (met) | 10 (10) | 1.80 ms [1.73, 1.92] (met) | 0 | insufficient_data |
-| 5000 | multi | 1 | 4 (4) | 3.47 ms [3.31, 3.62] (met) | 10 (10) | 3.47 ms [3.37, 3.58] (met) | 0 | insufficient_data |
-| 5000 | multi | 8 | 6 (6) | 3.81 ms [3.54, 4.41] (met) | 10 (10) | 4.01 ms [3.55, 4.22] (met) | 0 | insufficient_data |
-| 5000 | single | 1 | 8 (8) | 4.53 ms [4.42, 4.81] (met) | 10 (10) | 4.46 ms [4.34, 4.69] (met) | 0 | insufficient_data |
-| 5000 | single | 8 | 5 (5) | 4.92 ms [4.73, 5.15] (met) | 10 (10) | 4.94 ms [4.79, 5.15] (met) | 0 | insufficient_data |
-| 20000 | multi | 1 | 10 (10) | 11.35 ms [11.28, 11.92] (met) | 10 (10) | 11.35 ms [11.28, 11.92] (met) | 0 | insufficient_data |
-| 20000 | multi | 8 | 10 (10) | 11.37 ms [11.16, 11.57] (met) | 10 (10) | 11.37 ms [11.16, 11.57] (met) | 0 | insufficient_data |
-| 20000 | single | 1 | 9 (9) | 15.10 ms [14.83, 15.87] (met) | 10 (10) | 15.10 ms [14.93, 15.50] (met) | 0 | insufficient_data |
-| 20000 | single | 8 | 5 (5) | 16.52 ms [15.97, 17.74] (met) | 10 (10) | 16.89 ms [16.52, 17.40] (met) | 0 | insufficient_data |
-| 50000 | multi | 1 | 8 (8) | 27.73 ms [26.93, 29.05] (met) | 10 (10) | 28.04 ms [27.12, 30.72] (met) | 0 | insufficient_data |
-| 50000 | multi | 8 | 4 (4) | 27.68 ms [26.35, 28.75] (met) | 10 (10) | 27.91 ms [26.35, 28.71] (met) | 0 | insufficient_data |
-| 50000 | single | 1 | 10 (10) | 38.60 ms [37.66, 42.59] (met) | 10 (10) | 38.60 ms [37.66, 42.59] (met) | 0 | insufficient_data |
-| 50000 | single | 8 | 4 (2) | 44.03 ms [42.66, 50.33] (met) | 10 (8) | 42.73 ms [40.09, 43.95] (met) | 2 | 46.49 ms [42.66, 50.33] (met) |
+| 1000 | multi | 1 | 8 (8) | 1.46 ms [1.44, 1.56] (met) | 10 (10) | 1.48 ms [1.44, 1.54] (met) | 0 | n/a |
+| 1000 | multi | 8 | 10 (10) | 1.66 ms [1.57, 1.81] (met) | 10 (10) | 1.66 ms [1.57, 1.81] (met) | 0 | n/a |
+| 1000 | single | 1 | 8 (8) | 1.60 ms [1.52, 1.66] (met) | 10 (10) | 1.58 ms [1.52, 1.66] (met) | 0 | n/a |
+| 1000 | single | 8 | 9 (9) | 1.79 ms [1.66, 1.99] (met) | 10 (10) | 1.80 ms [1.73, 1.92] (met) | 0 | n/a |
+| 5000 | multi | 1 | 4 (4) | 3.47 ms [3.31, 3.62] (met) | 10 (10) | 3.47 ms [3.37, 3.58] (met) | 0 | n/a |
+| 5000 | multi | 8 | 6 (6) | 3.81 ms [3.54, 4.41] (met) | 10 (10) | 4.01 ms [3.55, 4.22] (met) | 0 | n/a |
+| 5000 | single | 1 | 8 (8) | 4.53 ms [4.42, 4.81] (met) | 10 (10) | 4.46 ms [4.34, 4.69] (met) | 0 | n/a |
+| 5000 | single | 8 | 5 (5) | 4.92 ms [4.73, 5.15] (met) | 10 (10) | 4.94 ms [4.79, 5.15] (met) | 0 | n/a |
+| 20000 | multi | 1 | 10 (10) | 11.35 ms [11.28, 11.92] (met) | 10 (10) | 11.35 ms [11.28, 11.92] (met) | 0 | n/a |
+| 20000 | multi | 8 | 10 (10) | 11.37 ms [11.16, 11.57] (met) | 10 (10) | 11.37 ms [11.16, 11.57] (met) | 0 | n/a |
+| 20000 | single | 1 | 9 (9) | 15.10 ms [14.83, 15.87] (met) | 10 (10) | 15.10 ms [14.93, 15.50] (met) | 0 | n/a |
+| 20000 | single | 8 | 5 (5) | 16.52 ms [15.97, 17.74] (met) | 10 (10) | 16.89 ms [16.52, 17.40] (met) | 0 | n/a |
+| 50000 | multi | 1 | 8 (8) | 27.73 ms [26.93, 29.05] (met) | 10 (10) | 28.04 ms [27.12, 30.72] (met) | 0 | n/a |
+| 50000 | multi | 8 | 4 (4) | 27.68 ms [26.35, 28.75] (met) | 10 (10) | 27.91 ms [26.35, 28.71] (met) | 0 | n/a |
+| 50000 | single | 1 | 10 (10) | 38.60 ms [37.66, 42.59] (met) | 10 (10) | 38.60 ms [37.66, 42.59] (met) | 0 | n/a |
+| 50000 | single | 8 | 4 (2) | 44.03 ms [42.66, 50.33] (met) | 10 (8) | 42.73 ms [40.09, 43.95] (met) | 2 | 46.49 ms |
 
 ## Paired-Resampling Bootstrap Sensitivity
 
