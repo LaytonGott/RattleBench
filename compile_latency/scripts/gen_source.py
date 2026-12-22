@@ -480,7 +480,14 @@ def apply_dep_edit_text(text: str) -> str:
     return text[:s] + dep_common[db:de] + text[e:]
 
 
-def generate(out_dir: Path, target_lines: int, seed: int, layout: str, crate_name: str, units_per_file: int = 8):
+def generate(out_dir: Path, target_lines: int, seed: int, layout: str, crate_name: str, units_per_file: int = 8, force: bool = False):
+    if out_dir.exists() and not out_dir.is_dir():
+        raise ValueError(f"Output path exists and is not a directory: {out_dir}")
+    if out_dir.exists() and any(out_dir.iterdir()) and not force:
+        raise ValueError(
+            f"Output directory already exists and is not empty: {out_dir}. "
+            "Refusing to overwrite existing files (pass --force to overwrite)."
+        )
     src_dir = out_dir / "src"
     src_dir.mkdir(parents=True, exist_ok=True)
     rng = random.Random(seed)
@@ -568,8 +575,9 @@ def main():
     ap.add_argument("--layout", choices=["single", "multi"], default="single")
     ap.add_argument("--crate-name", type=str, default="rb_bench")
     ap.add_argument("--units-per-file", type=int, default=8)
+    ap.add_argument("--force", action="store_true", help="Allow writing into a non-empty --out directory")
     args = ap.parse_args()
-    meta = generate(args.out, args.lines, args.seed, args.layout, args.crate_name, args.units_per_file)
+    meta = generate(args.out, args.lines, args.seed, args.layout, args.crate_name, args.units_per_file, force=args.force)
     print(json.dumps(meta, indent=2))
 
 

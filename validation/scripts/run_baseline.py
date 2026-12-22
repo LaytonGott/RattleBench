@@ -94,7 +94,7 @@ def main():
     )
     p_wsl = subprocess.Popen(
         [
-            "wsl", "--", "python3", to_wsl(SCRIPT_DIR / "wsl_telemetry.py"),
+            "wsl", "--exec", "python3", to_wsl(SCRIPT_DIR / "wsl_telemetry.py"),
             "--out-csv", to_wsl(wsl_csv),
             "--duration", str(args.duration),
             "--interval", "1.0",

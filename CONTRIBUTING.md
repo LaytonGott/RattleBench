@@ -31,12 +31,33 @@ RattleBench keeps comparisons small, auditable, and reproducible. Changes should
 - Integer and byte workloads must match checksums bit-for-bit across every warmup and measured repetition.
 - Floating-point workloads must stay within documented tolerances (`rel_err < 1e-11` for `01_matmul`) and print raw `f64` diagnostics alongside quantized outputs.
 - Visual workloads must write PPM files under `--dump`, `--dump-in`, and `--dump-out` for pixel-by-pixel comparison.
-- Before opening a pull request, run the checks that CI runs: `python3 -m unittest discover -s tests -v`, `python3 -O -m unittest discover -s tests -v`, `python3 analyze.py --check`, `python3 analyze.py --results-dir validation/session_a --check`, `python3 analyze.py --results-dir validation/session_b --check` and `python3 validation/scripts/analyze_validation.py --check`.
+- Before opening a pull request, run every check that CI runs (see `.github/workflows/ci.yml`):
+  - `test -f SECURITY.md`
+  - `bash -n scripts/setup_wsl.sh scripts/collect_env.sh` (and `shellcheck -S warning scripts/setup_wsl.sh scripts/collect_env.sh` if installed)
+  - `python3 -m unittest discover -s tests -v`
+  - `python3 -O -m unittest discover -s tests -v`
+  - `python3 analyze.py --check`
+  - `python3 analyze.py --results-dir validation/session_a --check`
+  - `python3 analyze.py --results-dir validation/session_b --check`
+  - `python3 validation/scripts/analyze_validation.py --check`
+  - `python3 scripts/loo_sensitivity.py --check`
+  - `python3 -m unittest discover -s compile_latency/scripts -p 'test_*.py' -v`
+  - `python3 -O -m unittest discover -s compile_latency/scripts -p 'test_*.py' -v`
+  - `python3 compile_latency/scripts/analyze_p1.py --check`
+
+## Security When Reviewing or Running Workloads
+
+Compiled workloads execute with no sandbox, network isolation, or cgroup limits. Before building or running any contributed or modified workload:
+
+1. Read the full source code (including build inputs such as `#include`, `include_str!`, `env!`, and Go `//go:embed`).
+2. Run unreviewed contributions only inside a disposable VM or unprivileged container without credentials or mounted personal files.
+3. Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## Submitting Hardware Results
 
 Local runs write to `runs/local_<UTC_timestamp>/` and do not modify `results/`. For hardware submissions from other systems:
 
 - Include `env.json` (with hostname and username redacted), `runs.csv`, `compile_times.csv`, `binary_sizes.csv`, `validation.json`, and `summary.json`.
+- If attaching failure diagnostics or lock files (`failure.json`, `MEASUREMENT_LOCK`) to an issue, redact usernames, hostnames, absolute home paths, and command-line arguments first.
 - Note bare metal vs. virtualization, exact compiler versions or commit hashes, CPU governor/power mode, and any observed inter-session drift.
 - Preserve every warmup and measured sample without removing outliers.

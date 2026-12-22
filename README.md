@@ -14,7 +14,7 @@ RattleBench compares execution time, memory usage, stripped binary size, and sin
 
 - All Rattle builds use `--unproved` in the Rust dialect (`.rs`), skipping AnTT proof checking and providing no formal verification guarantees. Verified plain-Rattle (`.rt`) code was not measured.
 - Rattle and Rust compile the same unmodified `main.rs` per workload. In `.rs` files, Rattle checks integer overflow even with `--no-debug-assertions`, whereas release `rustc` wraps.
-- Rattle binaries are unofficial, unmodified, SHA-256-verified builds from [`suryarajendhran/rattle-builds`](https://github.com/suryarajendhran/rattle-builds/releases/tag/rattle-3237c1496) without SLSA attestations. Upstream Rattle is an unaudited research preview.
+- Rattle binaries are unofficial builds from [`suryarajendhran/rattle-builds`](https://github.com/suryarajendhran/rattle-builds/releases/tag/rattle-3237c1496) without GitHub/SLSA attestations; they are described by the builder as unmodified and reproducible, and have not been independently verified by RattleBench. Upstream Rattle is an unaudited research preview. See [SECURITY.md](SECURITY.md) for the trust model and reporting policy.
 - Runs executed inside WSL2 (Ubuntu 26.04 LTS) on an Intel Core i9-12900K (~`19 GiB` visible to WSL2), pinned to vCPU 0 via `sched_setaffinity(0)`. `GOMAXPROCS` was not set explicitly in the runner; single-vCPU affinity constrains Go to one vCPU, though Go's effective `GOMAXPROCS` value was not logged directly. WSL2 hides `cpufreq` governors, PMU counters, and physical P/E-core placement.
 - Default linking differs: C++ and Rust link dynamically against glibc; Go and Rattle link statically.
 
@@ -35,9 +35,10 @@ Six single-threaded workloads use identical algorithms, deterministic SplitMix64
 
 ## Quickstart
 
-Verify the bundled reference data (any OS with Python 3; use `python` instead of `python3` on Windows if `python3` is not aliased). These are the checks the CI workflow runs. They do not modify tracked files: the tests work in temporary directories and the `--check` commands only read.
+Verify the bundled reference data (any OS with Python 3; use `python` instead of `python3` on Windows if `python3` is not aliased). These stdlib-only checks run offline and do not modify tracked files. `--check` verifies internal derivation and raw checksum agreement; it does not cryptographically authenticate original hardware timings.
 
 ```bash
+bash -n scripts/setup_wsl.sh scripts/collect_env.sh
 python3 -m unittest discover -s tests -v
 python3 -O -m unittest discover -s tests -v
 python3 analyze.py --check
@@ -45,6 +46,9 @@ python3 analyze.py --results-dir validation/session_a --check
 python3 analyze.py --results-dir validation/session_b --check
 python3 validation/scripts/analyze_validation.py --check
 python3 scripts/loo_sensitivity.py --check
+python3 -m unittest discover -s compile_latency/scripts -p 'test_*.py' -v
+python3 -O -m unittest discover -s compile_latency/scripts -p 'test_*.py' -v
+python3 compile_latency/scripts/analyze_p1.py --check
 ```
 
 Regenerate the chart (this overwrites tracked files in `charts/`, so it is not a verification step):
@@ -54,12 +58,19 @@ python3 scripts/render_hero.py --svg-only   # rewrites charts/performance_index.
 python3 scripts/render_hero.py              # also rewrites charts/performance_index.png with a headless Chromium or Edge, if one is found
 ```
 
-On this release, `--svg-only` reproduces the committed SVG byte for byte; `git diff charts/` should then be empty. The PNG depends on the installed browser and is not checked.
+On this release, `--svg-only` reproduces the committed SVG byte for byte; `git diff charts/` should then be empty. The PNG depends on the installed browser and system fonts (no external web requests) and is not checked.
 
 Run a new local benchmark (Linux/WSL2, x86-64-v3):
 
+> **Security warning:** `scripts/setup_wsl.sh` downloads and runs third-party software, including (only when you opt in) an unofficial Rattle compiler that RattleBench has not independently verified. It keeps Rattle in a separate directory (not a security sandbox) with your full user-account access. Use a disposable VM without credentials or personal files. You do not need this step to check the published results.
+
 ```bash
-bash scripts/setup_wsl.sh
+# Option A: pinned official toolchains + pinned Rattle source checkout (build Rattle yourself)
+bash scripts/setup_wsl.sh --skip-rattle-binaries --yes
+
+# Option B: explicit opt-in to unofficial prebuilt Rattle binaries (see SECURITY.md)
+bash scripts/setup_wsl.sh --allow-unofficial-rattle-binaries --yes
+
 python3 run_benchmarks.py --reps 15 --warmups 3 --compile-reps 5 --cpu 0
 # Replace <printed_output_dir> with the runs/local_<UTC_timestamp> path printed above:
 python3 analyze.py --results-dir <printed_output_dir> --check
@@ -95,7 +106,8 @@ Bracketed ranges are within-session workload-stratified paired bootstrap 95% CIs
 - [HARDWARE.md](HARDWARE.md): Host/WSL2 specifications and toolchain provenance.
 - [REPRODUCIBILITY.md](REPRODUCIBILITY.md): Setup, SHA-256 checksums, smoke mode, and verification commands.
 - [AUDIT.md](AUDIT.md): Technical review findings and resolutions.
-- [CONTRIBUTING.md](CONTRIBUTING.md): Fairness rules and submission requirements.
+- [CONTRIBUTING.md](CONTRIBUTING.md): Fairness rules, contributor security, and submission requirements.
+- [SECURITY.md](SECURITY.md): Private vulnerability reporting, supply-chain trust model, and provenance limitations.
 - [SENSITIVITY.md](SENSITIVITY.md): Leave-one-workload-out geometric means for every core variant in all three sessions.
 - [validation/README.md](validation/README.md): Three-session replication, binary comparison, and FMA audit artifact ([`validation/fma_audit.json`](validation/fma_audit.json)).
 - [compile_latency/README.md](compile_latency/README.md): Separate P1 compile-latency and incremental-build study (Rust vs Rattle `--unproved`; results in [`compile_latency/ANALYSIS.md`](compile_latency/ANALYSIS.md)).

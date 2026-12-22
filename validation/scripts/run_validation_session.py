@@ -184,6 +184,7 @@ def build_all_once(base_env, manifest_path: Path, staging_dir: Path | None, ref_
 
     def build_entry(suite, wname, crate, src_dir, langs):
         entry = {}
+        hashes = {}
         for lang in langs:
             out_bin = work_dir / "bin" / f"{wname}_{lang}"
             cmd, extra_env = rb.build_cmd(lang, src_dir, crate, out_bin, rattle_root=rattle_root)
@@ -225,7 +226,8 @@ def build_all_once(base_env, manifest_path: Path, staging_dir: Path | None, ref_
                 "link_mode": sz["link_mode"],
             }
             entry[lang] = str(out_bin)
-        return entry
+            hashes[lang] = h
+        return entry, hashes
 
     for wname, crate in rb.CORE_WORKLOADS:
         langs = ["cpp", "rust", "rust_oc", "go", "rattle_o3", "rattle_o3_wp"]
@@ -233,15 +235,19 @@ def build_all_once(base_env, manifest_path: Path, staging_dir: Path | None, ref_
             langs.append("cpp_nofma")
         if wname == "01_matmul":
             langs.append("cpp_static")
+        b_langs, b_hashes = build_entry("core", wname, crate, work_dir / "workloads" / wname, langs)
         binaries[wname] = {
             "suite": "core",
-            "langs": build_entry("core", wname, crate, work_dir / "workloads" / wname, langs),
+            "langs": b_langs,
+            "sha256": b_hashes,
         }
 
     for wname, crate, rel_dir, langs in rb.EXTRA_WORKLOADS:
+        b_langs, b_hashes = build_entry("extra_stdlib", wname, crate, work_dir / rel_dir, langs)
         binaries[wname] = {
             "suite": "extra_stdlib",
-            "langs": build_entry("extra_stdlib", wname, crate, work_dir / rel_dir, langs),
+            "langs": b_langs,
+            "sha256": b_hashes,
         }
 
     manifest = {
@@ -318,6 +324,10 @@ def main():
 
     if args.mode == "build":
         ensure_unprotected_output(manifest_path, REPO_ROOT)
+        if manifest_path.exists():
+            raise SystemExit(
+                f"Manifest file already exists: {manifest_path}. Refusing to overwrite existing manifest."
+            )
         build_all_once(base_env, manifest_path, args.staging_dir, args.ref_bin, args.rattle_root)
         return
 
@@ -336,7 +346,30 @@ def main():
     protocol = json.loads(Path(args.protocol).read_text(encoding="utf-8"))
     gate_cfg = protocol["stability_gate"]
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    wrap_bin = Path(manifest["wrap_bin"])
+    work_dir = Path(manifest["work_dir"]).resolve()
+    wrap_bin = Path(manifest["wrap_bin"]).resolve()
+    if work_dir not in wrap_bin.parents:
+        raise SystemExit(
+            f"Refusing manifest wrap_bin outside work_dir ({work_dir}): {wrap_bin}"
+        )
+    expected_wrap_sha = manifest.get("wrap_sha256")
+    if not expected_wrap_sha or not wrap_bin.is_file() or sha256_file(wrap_bin) != expected_wrap_sha:
+        raise SystemExit(
+            f"Manifest wrap_bin SHA-256 mismatch or missing file: {wrap_bin}"
+        )
+    for wname, wentry in manifest.get("binaries", {}).items():
+        bin_hashes = wentry.get("sha256", {}) if isinstance(wentry, dict) else {}
+        for lang, bpath_str in wentry.get("langs", {}).items():
+            bpath = Path(bpath_str).resolve()
+            if work_dir not in bpath.parents:
+                raise SystemExit(
+                    f"Refusing manifest binary outside work_dir ({work_dir}) for {wname}/{lang}: {bpath}"
+                )
+            exp_sha = bin_hashes.get(lang)
+            if not exp_sha or not bpath.is_file() or sha256_file(bpath) != exp_sha:
+                raise SystemExit(
+                    f"Manifest binary SHA-256 mismatch or missing file for {wname}/{lang}: {bpath}"
+                )
     wrapper_link = manifest.get("wrapper_link_mode", "unknown")
     win_csv = Path(args.win_csv)
     wsl_csv = Path(args.wsl_csv)

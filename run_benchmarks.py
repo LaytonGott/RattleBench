@@ -13,6 +13,7 @@ analysis succeeds.
 import argparse
 import csv
 import datetime
+import hashlib
 import json
 import math
 import os
@@ -32,6 +33,68 @@ from path_guards import create_unique_staging_dir, ensure_unprotected_output  # 
 import validate as val_mod  # noqa: E402
 
 DEFAULT_RATTLE_ROOT = Path(os.environ.get("RATTLEBENCH_RATTLE_ROOT", str(Path.home() / "rattle-isolated" / "rattle" / "rattle")))
+KNOWN_RATTLE_SHA256 = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+RATTLE_STDLIB_CRATES = ("core", "os", "access", "heap", "global", "alloc", "std")
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _redact_home(text: str) -> str:
+    home = str(Path.home())
+    if home and len(home) > 1:
+        text = text.replace(home, "~")
+    return text
+
+
+def _harness_git_info(repo_root: Path) -> tuple[str, bool | None]:
+    try:
+        commit = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        dirty = bool(
+            subprocess.check_output(
+                ["git", "-C", str(repo_root), "status", "--porcelain"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+            ).strip()
+        )
+        return commit, dirty
+    except Exception:
+        return "unavailable", None
+
+
+def verify_rattle_provenance(rattle_root: Path, allow_custom: bool) -> dict:
+    rattle_bin = rattle_root / "build" / "rattle"
+    if not rattle_bin.is_file():
+        raise SystemExit(f"Rattle binary not found: {rattle_bin}")
+    rattle_sha = _sha256_file(rattle_bin)
+    is_known = rattle_sha == KNOWN_RATTLE_SHA256
+    if not is_known and not allow_custom:
+        raise SystemExit(
+            f"Rattle binary SHA-256 ({rattle_sha}) does not match pinned release "
+            f"({KNOWN_RATTLE_SHA256}). Refusing unverified binary; pass --allow-custom-rattle "
+            "to run and record it as custom."
+        )
+    rti_hashes = {}
+    for crate in RATTLE_STDLIB_CRATES:
+        rti = rattle_root / "bazel-bin" / "library" / crate / f"{crate}.rti"
+        rti_hashes[crate] = _sha256_file(rti) if rti.is_file() else "missing"
+    return {
+        "rattle_sha256": rattle_sha,
+        "rattle_is_known_release": is_known,
+        "stdlib_rti_sha256": rti_hashes,
+    }
 
 CORE_WORKLOADS = [
     ("01_matmul", "bench_matmul"),
@@ -177,9 +240,11 @@ def measure_binary_size(bin_path: Path):
     raw_size = bin_path.stat().st_size
     tmp = bin_path.with_suffix(".stripped_tmp")
     shutil.copy2(bin_path, tmp)
-    subprocess.run(["strip", str(tmp)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    stripped_size = tmp.stat().st_size
-    tmp.unlink(missing_ok=True)
+    try:
+        subprocess.run(["strip", str(tmp)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        stripped_size = tmp.stat().st_size
+    finally:
+        tmp.unlink(missing_ok=True)
     file_out = subprocess.check_output(["file", "-b", str(bin_path)], text=True).strip()
     ldd_proc = subprocess.run(["ldd", str(bin_path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     ldd_out = ldd_proc.stdout.strip()
@@ -220,7 +285,7 @@ def _save_failure(
     if env_source is not None and env_source.exists():
         shutil.copy2(env_source, raw / "env.json")
     (raw / "validation.json").write_text(json.dumps(validation_report, indent=2) + "\n", encoding="utf-8")
-    (fail_dir / "failure.json").write_text(json.dumps({"error": error_msg, "timestamp_utc": stamp}, indent=2) + "\n", encoding="utf-8")
+    (fail_dir / "failure.json").write_text(json.dumps({"error": _redact_home(error_msg), "timestamp_utc": stamp}, indent=2) + "\n", encoding="utf-8")
     return fail_dir
 
 
@@ -235,6 +300,7 @@ def main():
     parser.add_argument("--output-dir", type=Path, default=None, help="Directory for new run outputs (default: runs/local_<UTC_timestamp>)")
     parser.add_argument("--staging-dir", type=Path, default=None, help="Optional NEW non-existing directory for build staging")
     parser.add_argument("--rattle-root", type=Path, default=DEFAULT_RATTLE_ROOT, help="Path to rattle/rattle directory")
+    parser.add_argument("--allow-custom-rattle", action="store_true", help="Allow a Rattle binary whose SHA-256 differs from release rattle-3237c1496")
     args = parser.parse_args()
 
     if args.reps < 1:
@@ -243,6 +309,12 @@ def main():
         raise SystemExit("--warmups must be >= 0.")
     if args.compile_reps < 1:
         raise SystemExit("--compile-reps must be >= 1.")
+    if args.cpu < 0:
+        raise SystemExit(f"--cpu must be >= 0, got {args.cpu}.")
+    if hasattr(os, "sched_getaffinity"):
+        allowed_cpus = os.sched_getaffinity(0)
+        if args.cpu not in allowed_cpus:
+            raise SystemExit(f"--cpu {args.cpu} is not in available CPUs {sorted(allowed_cpus)}.")
 
     if args.output_dir is not None:
         out_dir = ensure_unprotected_output(args.output_dir, REPO_ROOT)
@@ -292,6 +364,9 @@ def main():
         rss_floor_kb = measure_rss_floor(wrap_bin, args.cpu)
         print(f"    RSS wrapper ({wrapper_link}) floor (/bin/true): {rss_floor_kb} KiB ({rss_floor_kb/1024:.2f} MiB)")
 
+        rattle_prov = verify_rattle_provenance(args.rattle_root, allow_custom=args.allow_custom_rattle)
+        harness_commit, harness_dirty = _harness_git_info(REPO_ROOT)
+
         print("==> Collecting environment metadata...")
         env_json = json.loads(
             subprocess.check_output(
@@ -307,6 +382,11 @@ def main():
         )
         env_json["rss_floor_kb"] = rss_floor_kb
         env_json["validation_schema_version"] = 2
+        env_json["harness_commit"] = harness_commit
+        env_json["harness_dirty"] = harness_dirty
+        env_json["rattle_sha256"] = rattle_prov["rattle_sha256"]
+        env_json["rattle_is_known_release"] = rattle_prov["rattle_is_known_release"]
+        env_json["stdlib_rti_sha256"] = rattle_prov["stdlib_rti_sha256"]
         # JSON-safe runner_args (no Path objects or personal absolute paths)
         env_json["runner_args"] = {
             "reps": args.reps,

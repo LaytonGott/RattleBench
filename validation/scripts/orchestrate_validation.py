@@ -96,7 +96,7 @@ def main():
     )
     p_wsl = subprocess.Popen(
         [
-            "wsl", "--", "python3", to_wsl(SCRIPT_DIR / "wsl_telemetry.py"),
+            "wsl", "--exec", "python3", to_wsl(SCRIPT_DIR / "wsl_telemetry.py"),
             "--out-csv", to_wsl(wsl_csv),
             "--stop-file", to_wsl(stop_file),
             "--interval", "1.0",
@@ -107,7 +107,7 @@ def main():
         time.sleep(5)
         subprocess.run(
             [
-                "wsl", "--", "python3", to_wsl(SCRIPT_DIR / "run_validation_session.py"),
+                "wsl", "--exec", "python3", to_wsl(SCRIPT_DIR / "run_validation_session.py"),
                 "--mode", "build",
                 "--manifest", to_wsl(manifest),
                 "--protocol", to_wsl(local_protocol),
@@ -120,7 +120,7 @@ def main():
                 time.sleep(prot["cooldown_between_sessions_sec"])
             subprocess.run(
                 [
-                    "wsl", "--", "python3", to_wsl(SCRIPT_DIR / "run_validation_session.py"),
+                    "wsl", "--exec", "python3", to_wsl(SCRIPT_DIR / "run_validation_session.py"),
                     "--mode", "session",
                     "--manifest", to_wsl(manifest),
                     "--protocol", to_wsl(local_protocol),
@@ -135,10 +135,20 @@ def main():
             )
         time.sleep(3)
     finally:
-        stop_file.write_text("stop\n", encoding="utf-8")
-        p_win.wait(timeout=15)
-        p_wsl.wait(timeout=15)
-        stop_file.unlink(missing_ok=True)
+        try:
+            stop_file.write_text("stop\n", encoding="utf-8")
+            for proc in (p_win, p_wsl):
+                try:
+                    proc.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=5)
+        finally:
+            stop_file.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

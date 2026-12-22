@@ -18,11 +18,11 @@ All measurements were collected inside WSL2 (Ubuntu 26.04 LTS) on a single works
 ## Toolchains
 | Language / Tool | Version | Source / Provenance |
 |---|---|---|
-| Rattle | commit `3237c1496bb7566637d2bacf51c67d8c984d4e56` | Prebuilt `x86_64-unknown-linux-musl` binary from [`suryarajendhran/rattle-builds`](https://github.com/suryarajendhran/rattle-builds/releases/tag/rattle-3237c1496) (unofficial, SHA-256 verified, isolated in `~/rattle-isolated/`) |
+| Rattle | commit `3237c1496bb7566637d2bacf51c67d8c984d4e56` | Prebuilt `x86_64-unknown-linux-musl` binary from [`suryarajendhran/rattle-builds`](https://github.com/suryarajendhran/rattle-builds/releases/tag/rattle-3237c1496) (unofficial, SHA-256 matched, not independently rebuilt; stored in separate directory `~/rattle-isolated/`, not a security sandbox) |
 | Rust | `rustc 1.100.1 (20ddd0171 2026-11-25)` | Official `rustup` stable (`x86_64-unknown-linux-gnu`) |
 | C++ | `g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0` | Ubuntu system package |
 | Go | `go1.27.5 linux/amd64` | Official `go.dev` release tarball |
-| Bazel | `9.3.1` (pinned by Rattle's `.bazelversion`; Bazelisk launcher `9.4.0`) | Used once to build Rattle stdlib `.rti`/`.rts`/`.rtb` code artifacts |
+| Bazel | `9.3.1` (pinned by Rattle's `.bazelversion`; invoked via Bazelisk 1.x launcher, pinned to `v1.31.0` in v1.0.1 setup script) | Used once to build Rattle stdlib `.rti`/`.rts`/`.rtb` code artifacts |
 | Python | `3.14.4` | Ubuntu system package (benchmark harness & analysis) |
 
 Full machine-readable environment metadata (hostname redacted) is preserved in [`results/raw/env.json`](results/raw/env.json).

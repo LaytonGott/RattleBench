@@ -157,6 +157,7 @@ def main():
     by_wl = defaultdict(list)
     by_wl_rep_ms = defaultdict(dict)
     by_wl_warmup_reps = defaultdict(set)
+    checksums_by_wl_lang = defaultdict(set)
     for r in runs:
         try:
             rep_i = int(r["rep"])
@@ -180,16 +181,71 @@ def main():
             raise SystemExit(f"Unexpected phase {phase!r} in runs.csv for {r.get('workload')}/{r.get('lang')} rep {rep_i}")
         if int_ns <= 0 or wall_ns <= 0 or not r.get("checksum"):
             raise SystemExit(f"Invalid timing or missing checksum in runs.csv for {r.get('workload')}/{r.get('lang')} rep {rep_i}")
+        if int_ns > wall_ns:
+            raise SystemExit(
+                f"Inconsistent timing in runs.csv for {r.get('workload')}/{r.get('lang')} rep {rep_i}: "
+                f"internal_ns ({int_ns}) > wall_ns ({wall_ns})"
+            )
         uniq_key = (r["suite"], r["workload"], r["lang"], phase, rep_i)
         if uniq_key in seen_keys:
             raise SystemExit(f"Duplicate row detected in runs.csv: {uniq_key}")
         seen_keys.add(uniq_key)
         k = (r["suite"], r["workload"], r["lang"])
+        checksums_by_wl_lang[k].add(r["checksum"].strip())
         if phase == "measure":
             by_wl[k].append(r)
             by_wl_rep_ms[k][rep_i] = float(int_ns) / 1e6
         else:
             by_wl_warmup_reps[k].add(rep_i)
+
+    # Independently recompute checksum consistency from raw runs.csv (do not trust stored flags alone).
+    checksums_by_wl = defaultdict(dict)
+    for (suite, wl, lg), chks in sorted(checksums_by_wl_lang.items()):
+        if len(chks) != 1:
+            raise SystemExit(
+                f"Inconsistent checksums across reps in runs.csv for {wl}/{lg}: {sorted(chks)}"
+            )
+        checksums_by_wl[(suite, wl)][lg] = next(iter(chks))
+
+    for (suite, wl), lang_chks in sorted(checksums_by_wl.items()):
+        distinct = set(lang_chks.values())
+        ventry = validation.get(wl)
+        if wl == "01_matmul":
+            # 01_matmul allows tiny FP contraction differences only when validation.json marks that variant ok.
+            details = ventry.get("details", {}) if isinstance(ventry, dict) else {}
+            non_fma_chks = {
+                chk
+                for lg, chk in lang_chks.items()
+                if isinstance(details.get(lg), dict) and details[lg].get("exact_str_match") is True
+            }
+            if len(non_fma_chks) > 1:
+                raise SystemExit(
+                    f"Exact-match variants disagree on 01_matmul checksums in runs.csv: {lang_chks}"
+                )
+            for lg, chk in sorted(lang_chks.items()):
+                d_info = details.get(lg)
+                if not isinstance(d_info, dict) or d_info.get("ok") is not True:
+                    raise SystemExit(f"Missing or failed 01_matmul validation details for {lg}")
+        elif len(distinct) > 1:
+            raise SystemExit(
+                f"Cross-language checksum mismatch in runs.csv for {wl}: {lang_chks}"
+            )
+        # Also cross-check against recorded reference checksums when present in validation.json.
+        if isinstance(ventry, dict) and isinstance(ventry.get("details"), dict):
+            details = ventry["details"]
+            for lg, chk in sorted(lang_chks.items()):
+                d_info = details.get(lg)
+                if isinstance(d_info, dict):
+                    rec_chk = d_info.get("checksum")
+                    rec_ref = d_info.get("ref")
+                    if rec_chk is not None and str(rec_chk).strip() != chk:
+                        raise SystemExit(
+                            f"Checksum mismatch between runs.csv ({chk}) and validation.json ({rec_chk}) for {wl}/{lg}"
+                        )
+                    if rec_ref is not None and str(rec_ref).strip() != chk:
+                        raise SystemExit(
+                            f"Checksum mismatch between runs.csv ({chk}) and validation.json ref ({rec_ref}) for {wl}/{lg}"
+                        )
 
     if not by_wl:
         raise SystemExit("No measured rows found in runs.csv.")
