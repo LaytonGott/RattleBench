@@ -10,13 +10,40 @@
 
 > **Security warning:** `scripts/setup_wsl.sh` downloads and runs third-party software, including (only with explicit opt-in) an unofficial Rattle compiler that RattleBench has not independently verified. It places Rattle in `~/rattle-isolated/` as a separate directory (not a security sandbox) with your full user-account access. Use a disposable VM without credentials or personal files. You do not need this step to check the published results. See [SECURITY.md](SECURITY.md).
 
-```bash
-# Option A: pinned official toolchains + pinned Rattle source checkout (build from source)
-bash scripts/setup_wsl.sh --skip-rattle-binaries --yes
+Choose **exactly one** installation option below. Both options prompt for confirmation interactively before downloading or writing files. For intentional unattended or non-interactive runs after reviewing the security notice, append `--yes` to your chosen `bash scripts/setup_wsl.sh` command.
 
-# Option B: explicit opt-in to unofficial prebuilt Rattle binaries
-bash scripts/setup_wsl.sh --allow-unofficial-rattle-binaries --yes
+### Option A: Build Rattle from Source (No Third-Party Compiler Binaries)
+
+Follow the upstream `anthropics/rattle@3237c1496` source-build sequence (requires x86-64 Linux with AVX2, Bash >= 4.4, GNU coreutils >= 8.31, `gcc`, `rustup`, network access, `../x86-model` which is included in the clone, 12 cores, 32 GiB RAM, and ~10 GB free disk; ~4 to 6 hours for bootstrap, ~5 minutes on 12 cores for stdlib proofs, ~100 GB if running upstream tests):
+
+```bash
+bash scripts/setup_wsl.sh --skip-rattle-binaries
+(cd ~/rattle-isolated/rattle/antt && rustup target add x86_64-unknown-linux-musl)
+(cd ~/rattle-isolated/rattle/rattle && ./bootstrap.sh)
+(cd ~/rattle-isolated/rattle/rattle && ~/.rattlebench-tools/bazel/9.3.1/bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std})
+~/.rattlebench-tools/bazel/9.3.1/bazel shutdown || true
+python3 run_benchmarks.py --allow-custom-rattle --reps 15 --warmups 3 --compile-reps 5 --cpu 0
+# Replace <printed_output_dir> with the runs/local_<UTC_timestamp> path printed above:
+python3 analyze.py --results-dir <printed_output_dir> --check
 ```
+
+Notes on the upstream sequence:
+
+- `antt/rust-toolchain.toml` pins `channel = "nightly-2026-08-15"` (`profile = "minimal"`, components `clippy` and `rustfmt`). Running `rustup target add x86_64-unknown-linux-musl` inside `antt/` installs the musl target on `nightly-2026-08-15`, not on the default `1.100.1` benchmark toolchain; `rattle/bootstrap/steps.sh` invokes `cargo` via `env -C ../antt` for both `build_antt` and `build_image`.
+- `rustup` fetches `nightly-2026-08-15` (and its musl target) using `rustup`'s own verification, not a hash embedded in RattleBench. Upstream `rattle/MODULE.bazel` separately pins `2026-08-15` hashes for Bazel's `rules_rust`, which does not cover `rustup` or `musl`.
+- `rattle/bazel/checked.bzl` defaults `checked` to `off` (and `rattle/.bazelrc` does not override it), so omitting `--define checked=take` checks the logic and stdlib proofs without `checked.tar.gz`.
+- An unmatched SHA-256 is expected when a source build is not bit-identical to the unofficial release; `--allow-custom-rattle` records the actual hash and labels it custom. `run_benchmarks.py`, `compile_latency/scripts/run_p1.py`, and `validation/scripts/run_validation_session.py --mode build` all accept `--allow-custom-rattle` and fail early if any of the seven stdlib `.rti` files is missing.
+
+### Option B: Unofficial Prebuilt Rattle Binaries (Explicit Opt-In)
+
+```bash
+bash scripts/setup_wsl.sh --allow-unofficial-rattle-binaries
+python3 run_benchmarks.py --reps 15 --warmups 3 --compile-reps 5 --cpu 0
+# Replace <printed_output_dir> with the runs/local_<UTC_timestamp> path printed above:
+python3 analyze.py --results-dir <printed_output_dir> --check
+```
+
+### What `scripts/setup_wsl.sh` Does
 
 This script:
 
@@ -41,32 +68,6 @@ This script:
 Verification note: Installer guard behavior, full offline install, repeat install, v1.0.0 upgrade, and failure recovery are covered offline by `tests/test_security_hardening.py` (using stubbed `curl`/`rustc`/`go`/fake `bazel`, synthetic tarballs, and a local Git repo in a temporary `HOME`). The `--skip-rattle-binaries` path (official `rustup-init`, Rust `1.100.1`, Go `1.27.5`, Bazel `9.3.1`, and pinned Rattle clone, plus repeat install, tampered-cache refusal, and stale `.partial` recovery) was also exercised online inside an isolated temporary `HOME` on WSL2. A full clean-VM install including the Bazel stdlib build has not yet been executed.
 
 Provenance note: `suryarajendhran/rattle-builds` binaries are described by the builder as unmodified and reproducible, have no GitHub/SLSA attestations, and have not been independently verified by RattleBench. Both upstream Rattle and this build are unaudited research previews placed in `~/rattle-isolated/` (a separate directory, not a security sandbox).
-
-### Building Rattle from Source (Option A)
-
-To avoid third-party compiler binaries, follow the upstream `anthropics/rattle@3237c1496` source-build sequence (requires x86-64 Linux with AVX2, Bash >= 4.4, GNU coreutils >= 8.31, `gcc`, `rustup`, network access, `../x86-model` which is included in the clone, 12 cores, 32 GiB RAM, and ~10 GB free disk; ~4 to 6 hours for bootstrap, ~5 minutes on 12 cores for stdlib proofs, ~100 GB if running upstream tests):
-
-```bash
-bash scripts/setup_wsl.sh --skip-rattle-binaries --yes
-(cd ~/rattle-isolated/rattle/antt && rustup target add x86_64-unknown-linux-musl)
-cd ~/rattle-isolated/rattle/rattle && ./bootstrap.sh
-cd ~/rattle-isolated/rattle/rattle && ~/.rattlebench-tools/bazel/9.3.1/bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std}
-~/.rattlebench-tools/bazel/9.3.1/bazel shutdown || true
-```
-
-Notes on the upstream sequence:
-
-- `antt/rust-toolchain.toml` pins `channel = "nightly-2026-08-15"` (`profile = "minimal"`, components `clippy` and `rustfmt`). Running `rustup target add x86_64-unknown-linux-musl` inside `antt/` installs the musl target on `nightly-2026-08-15`, not on the default `1.100.1` benchmark toolchain; `rattle/bootstrap/steps.sh` invokes `cargo` via `env -C ../antt` for both `build_antt` and `build_image`.
-- `rustup` fetches `nightly-2026-08-15` (and its musl target) using `rustup`'s own verification, not a hash embedded in RattleBench. Upstream `rattle/MODULE.bazel` separately pins `2026-08-15` hashes for Bazel's `rules_rust`, which does not cover `rustup` or `musl`.
-- `rattle/bazel/checked.bzl` defaults `checked` to `off` (and `rattle/.bazelrc` does not override it), so omitting `--define checked=take` checks the logic and stdlib proofs without `checked.tar.gz`.
-
-Then run benchmarks with `--allow-custom-rattle` (an unmatched SHA-256 is expected when a source build is not bit-identical to the unofficial release; the actual hash is recorded and labeled custom):
-
-```bash
-python3 run_benchmarks.py --allow-custom-rattle --reps 15 --warmups 3 --compile-reps 5 --cpu 0
-```
-
-`run_benchmarks.py`, `compile_latency/scripts/run_p1.py`, and `validation/scripts/run_validation_session.py --mode build` all accept `--allow-custom-rattle` and fail early if any of the seven stdlib `.rti` files is missing.
 
 Harness metadata note: The archived reference dataset (`results/raw/env.json`) was captured with an earlier version of the harness prior to v1.0.1 and therefore omits newer provenance fields (`harness_commit`, `harness_dirty`, `rattle_is_known_release`, `stdlib_rti_sha256`).
 

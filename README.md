@@ -35,11 +35,9 @@ Six single-threaded workloads use identical algorithms, deterministic SplitMix64
 
 ## Quickstart
 
-Verify the bundled reference data (any OS with Python 3; use `python` instead of `python3` on Windows if `python3` is not aliased). These stdlib-only checks run offline and do not modify tracked files. `--check` verifies internal derivation and raw checksum agreement; it does not cryptographically authenticate original hardware timings.
+Verify the bundled reference data (cross-platform; requires only the Python 3 standard library; use `python` instead of `python3` on Windows if `python3` is not aliased). These checks run offline and do not modify tracked files. `--check` verifies internal derivation and raw checksum agreement; it does not cryptographically authenticate original hardware timings.
 
 ```bash
-bash -n scripts/setup_wsl.sh
-bash -n scripts/collect_env.sh
 python3 -m unittest discover -s tests -v
 python3 -O -m unittest discover -s tests -v
 python3 analyze.py --check
@@ -50,6 +48,13 @@ python3 scripts/loo_sensitivity.py --check
 python3 -m unittest discover -s compile_latency/scripts -p 'test_*.py' -v
 python3 -O -m unittest discover -s compile_latency/scripts -p 'test_*.py' -v
 python3 compile_latency/scripts/analyze_p1.py --check
+```
+
+Shell syntax checks (Bash only; Linux, WSL2, macOS, or Git Bash):
+
+```bash
+bash -n scripts/setup_wsl.sh
+bash -n scripts/collect_env.sh
 ```
 
 Regenerate the chart (this overwrites tracked files in `charts/`, so it is not a verification step):
@@ -65,19 +70,31 @@ Run a new local benchmark (Linux/WSL2, x86-64-v3):
 
 > **Security warning:** `scripts/setup_wsl.sh` downloads and runs third-party software, including (only when you opt in) an unofficial Rattle compiler that RattleBench has not independently verified. It keeps Rattle in a separate directory (not a security sandbox) with your full user-account access. Use a disposable VM without credentials or personal files. You do not need this step to check the published results.
 
+Choose **exactly one** installation option below (interactive confirmation is required by default).
+
+Option A: build Rattle from source (pinned official toolchains + pinned `anthropics/rattle` checkout; 4 to 6 hours on 12 cores, 32 GiB RAM; see [REPRODUCIBILITY.md](REPRODUCIBILITY.md) for prerequisites and toolchain details):
+
 ```bash
-# Option A: pinned official toolchains + pinned Rattle source checkout (build Rattle yourself)
-bash scripts/setup_wsl.sh --skip-rattle-binaries --yes
-# Then follow the full source-build steps in REPRODUCIBILITY.md (antt/ nightly-2026-08-15
-# musl target, rattle/bootstrap.sh, Bazel stdlib build) and pass --allow-custom-rattle.
+bash scripts/setup_wsl.sh --skip-rattle-binaries
+(cd ~/rattle-isolated/rattle/antt && rustup target add x86_64-unknown-linux-musl)
+(cd ~/rattle-isolated/rattle/rattle && ./bootstrap.sh)
+(cd ~/rattle-isolated/rattle/rattle && ~/.rattlebench-tools/bazel/9.3.1/bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std})
+~/.rattlebench-tools/bazel/9.3.1/bazel shutdown || true
+python3 run_benchmarks.py --allow-custom-rattle --reps 15 --warmups 3 --compile-reps 5 --cpu 0
+# Replace <printed_output_dir> with the runs/local_<UTC_timestamp> path printed above:
+python3 analyze.py --results-dir <printed_output_dir> --check
+```
 
-# Option B: explicit opt-in to unofficial prebuilt Rattle binaries (see SECURITY.md)
-bash scripts/setup_wsl.sh --allow-unofficial-rattle-binaries --yes
+Option B: explicit opt-in to unofficial prebuilt Rattle binaries (see [SECURITY.md](SECURITY.md)):
 
+```bash
+bash scripts/setup_wsl.sh --allow-unofficial-rattle-binaries
 python3 run_benchmarks.py --reps 15 --warmups 3 --compile-reps 5 --cpu 0
 # Replace <printed_output_dir> with the runs/local_<UTC_timestamp> path printed above:
 python3 analyze.py --results-dir <printed_output_dir> --check
 ```
+
+For intentional unattended or non-interactive runs after reviewing the security notice, append `--yes` to the `bash scripts/setup_wsl.sh` command in your chosen option.
 
 Custom toolchain locations can be supplied via `RATTLEBENCH_TOOLS_DIR` and `--rattle-root` (tested end-to-end in WSL2; see [REPRODUCIBILITY.md](REPRODUCIBILITY.md) for the distinction between custom-toolchain smoke verification and clean-machine `setup_wsl.sh` installation). Local benchmark runs stage builds in a unique temporary directory, write outputs to `runs/local_<UTC_timestamp>/`, and refuse to write inside `results/`, `archive/`, or `validation/`.
 
