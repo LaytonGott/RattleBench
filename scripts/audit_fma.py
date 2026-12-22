@@ -44,8 +44,13 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--bin-dir", type=Path, default=Path.home() / "rattlebench-run" / "bin")
     p.add_argument("--out-json", type=Path, default=None)
+    p.add_argument("--force", action="store_true", help="Allow overwriting an existing --out-json file")
     args = p.parse_args()
     out_json = ensure_unprotected_output(args.out_json, REPO_ROOT) if args.out_json else None
+    if out_json and out_json.exists() and not args.force:
+        raise SystemExit(
+            f"Refusing to overwrite existing file {out_json}. Pass --force to overwrite."
+        )
 
     report = {
         "method": "objdump -d --no-show-raw-insn matching x86 FMA mnemonics (vfmadd/vfmsub/vfnmadd/vfnmsub/vfmaddsub/vfmsubadd)",

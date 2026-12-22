@@ -10,19 +10,32 @@ RATTLE_ROOT_ARG="${RATTLEBENCH_RATTLE_ROOT:-$HOME/rattle-isolated/rattle/rattle}
 while [ $# -gt 0 ]; do
   case "$1" in
     --cpu)
+      if [ $# -lt 2 ]; then
+        echo "ERROR: --cpu requires a value" >&2
+        exit 2
+      fi
       CPU_ARG="$2"
       shift 2
       ;;
     --wrapper-link)
+      if [ $# -lt 2 ]; then
+        echo "ERROR: --wrapper-link requires a value" >&2
+        exit 2
+      fi
       WRAPPER_LINK="$2"
       shift 2
       ;;
     --rattle-root)
+      if [ $# -lt 2 ]; then
+        echo "ERROR: --rattle-root requires a value" >&2
+        exit 2
+      fi
       RATTLE_ROOT_ARG="$2"
       shift 2
       ;;
     *)
-      shift
+      echo "ERROR: Unknown argument: $1" >&2
+      exit 2
       ;;
   esac
 done
@@ -33,22 +46,37 @@ export RB_RATTLE_ROOT="$RATTLE_ROOT_ARG"
 
 python3 - <<'PY'
 import datetime
+import hashlib
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
 KNOWN_RATTLE_SHA256 = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
 
 
-def run(cmd):
+def run_args(cmd, cwd=None):
     try:
-        return subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT, text=True).strip()
-    except Exception as e:
-        return f"ERROR: {e}"
+        return subprocess.check_output(
+            cmd, cwd=cwd, stderr=subprocess.STDOUT, text=True
+        ).strip()
+    except Exception as exc:
+        return f"ERROR: {exc}"
 
 
-uname_r = run("uname -r")
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+uname_r = run_args(["uname", "-r"])
 proc_ver = ""
 if Path("/proc/version").exists():
     proc_ver = Path("/proc/version").read_text(encoding="utf-8", errors="replace").lower()
@@ -67,43 +95,71 @@ rattle_root = Path(os.environ.get("RB_RATTLE_ROOT", ""))
 rattle_repo = rattle_root.parent
 rattle_bin = rattle_root / "build" / "rattle"
 
-rattle_commit = run(f"git -C '{rattle_repo}' rev-parse HEAD") if (rattle_repo / ".git").exists() else "unavailable"
-rattle_sha = run(f"sha256sum '{rattle_bin}' | awk '{{print $1}}'") if rattle_bin.exists() else "unavailable"
+rattle_commit = (
+    run_args(["git", "-C", str(rattle_repo), "rev-parse", "HEAD"])
+    if (rattle_repo / ".git").exists()
+    else "unavailable"
+)
+rattle_sha = sha256_file(rattle_bin) if rattle_bin.is_file() else "unavailable"
 if rattle_sha == KNOWN_RATTLE_SHA256:
     rattle_source = (
         "https://github.com/suryarajendhran/rattle-builds (release rattle-3237c1496, "
-        "unofficial unmodified build of anthropics/rattle@3237c1496bb7566637d2bacf51c67d8c984d4e56)"
+        "described by the builder as unmodified and reproducible; not independently verified by RattleBench)"
     )
 elif rattle_sha == "unavailable":
     rattle_source = "unavailable"
 else:
     rattle_source = "local or custom rattle binary (sha256 differs from release rattle-3237c1496)"
 
-bazel_ver = run(f"cd '{rattle_root}' && bazel --version") if rattle_root.exists() else run("bazel --version")
+bazel_ver = (
+    run_args(["bazel", "--version"], cwd=str(rattle_root))
+    if rattle_root.is_dir()
+    else run_args(["bazel", "--version"])
+)
 virt_note = "; WSL2 P/E placement not directly observable" if is_wsl else ""
 aff_desc = f"sched_setaffinity(cpu={cpu_arg}) inside {wrapper_link} C measure_rss wrapper (single CPU{virt_note})"
+
+os_release = "unavailable"
+os_rel_path = Path("/etc/os-release")
+if os_rel_path.is_file():
+    for line in os_rel_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("PRETTY_NAME="):
+            os_release = line.split("=", 1)[1]
+            break
+
+lscpu_full = run_args(["lscpu"])
+cpu_model = "unavailable"
+lscpu_lines = []
+filter_re = re.compile(r"Architecture|Model name|CPU\(s\)|Thread|Core|Socket|L1|L2|L3|Flags")
+for line in lscpu_full.splitlines():
+    if cpu_model == "unavailable" and line.startswith("Model name:"):
+        cpu_model = line.split(":", 1)[1].strip()
+    if filter_re.search(line):
+        lscpu_lines.append(line)
+
+gcc_first = run_args(["g++", "--version"]).splitlines()[0] if run_args(["g++", "--version"]) else "unavailable"
 
 info = {
     "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     "hostname": "redacted",
     "platform": plat,
     "kernel": f"{uname_r} x86_64 GNU/Linux ({plat})",
-    "os_release": run("grep '^PRETTY_NAME=' /etc/os-release | cut -d= -f2-"),
-    "cpu_model": run("lscpu | awk -F: '/Model name/{print $2; exit}' | xargs"),
-    "cpu_logical": run("nproc"),
-    "cpu_lscpu": run("lscpu | grep -E 'Architecture|Model name|CPU\\(s\\)|Thread|Core|Socket|L1|L2|L3|Flags'"),
-    "memory_human": run("free -h"),
-    "disk": run("df -h /"),
+    "os_release": os_release,
+    "cpu_model": cpu_model,
+    "cpu_logical": run_args(["nproc"]),
+    "cpu_lscpu": "\n".join(lscpu_lines),
+    "memory_human": run_args(["free", "-h"]),
+    "disk": run_args(["df", "-h", "/"]),
     "compilers": {
-        "gcc": run("g++ --version | head -n 1"),
-        "rustc": run("rustc --version"),
-        "cargo": run("cargo --version"),
-        "go": run("go version"),
+        "gcc": gcc_first,
+        "rustc": run_args(["rustc", "--version"]),
+        "cargo": run_args(["cargo", "--version"]),
+        "go": run_args(["go", "version"]),
         "bazel": bazel_ver,
         "rattle_commit": rattle_commit,
         "rattle_sha256": rattle_sha,
         "rattle_source": rattle_source,
-        "python": run("python3 --version"),
+        "python": run_args(["python3", "--version"]),
     },
     "flags": {
         "cpp": "g++ -std=c++20 -O3 -DNDEBUG -march=x86-64-v3",

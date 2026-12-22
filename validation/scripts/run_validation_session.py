@@ -160,7 +160,9 @@ def make_balanced_orders(langs, n_reps: int, seed: int):
     return orders
 
 
-def build_all_once(base_env, manifest_path: Path, staging_dir: Path | None, ref_bin_dir: Path | None, rattle_root: Path):
+def build_all_once(base_env, manifest_path: Path, staging_dir: Path | None, ref_bin_dir: Path | None, rattle_root: Path, allow_custom_rattle: bool = False):
+    rattle_prov = rb.verify_rattle_provenance(rattle_root, allow_custom=allow_custom_rattle)
+    harness_commit, harness_dirty = rb._harness_git_info(REPO_ROOT)
     if staging_dir is not None:
         staging_resolved = ensure_unprotected_output(staging_dir, REPO_ROOT)
         if staging_resolved.exists():
@@ -184,6 +186,7 @@ def build_all_once(base_env, manifest_path: Path, staging_dir: Path | None, ref_
 
     def build_entry(suite, wname, crate, src_dir, langs):
         entry = {}
+        hashes = {}
         for lang in langs:
             out_bin = work_dir / "bin" / f"{wname}_{lang}"
             cmd, extra_env = rb.build_cmd(lang, src_dir, crate, out_bin, rattle_root=rattle_root)
@@ -225,7 +228,8 @@ def build_all_once(base_env, manifest_path: Path, staging_dir: Path | None, ref_
                 "link_mode": sz["link_mode"],
             }
             entry[lang] = str(out_bin)
-        return entry
+            hashes[lang] = h
+        return entry, hashes
 
     for wname, crate in rb.CORE_WORKLOADS:
         langs = ["cpp", "rust", "rust_oc", "go", "rattle_o3", "rattle_o3_wp"]
@@ -233,15 +237,19 @@ def build_all_once(base_env, manifest_path: Path, staging_dir: Path | None, ref_
             langs.append("cpp_nofma")
         if wname == "01_matmul":
             langs.append("cpp_static")
+        b_langs, b_hashes = build_entry("core", wname, crate, work_dir / "workloads" / wname, langs)
         binaries[wname] = {
             "suite": "core",
-            "langs": build_entry("core", wname, crate, work_dir / "workloads" / wname, langs),
+            "langs": b_langs,
+            "sha256": b_hashes,
         }
 
     for wname, crate, rel_dir, langs in rb.EXTRA_WORKLOADS:
+        b_langs, b_hashes = build_entry("extra_stdlib", wname, crate, work_dir / rel_dir, langs)
         binaries[wname] = {
             "suite": "extra_stdlib",
-            "langs": build_entry("extra_stdlib", wname, crate, work_dir / rel_dir, langs),
+            "langs": b_langs,
+            "sha256": b_hashes,
         }
 
     manifest = {
@@ -250,6 +258,11 @@ def build_all_once(base_env, manifest_path: Path, staging_dir: Path | None, ref_
         "wrap_bin": str(wrap_bin_out),
         "wrapper_link_mode": wrapper_link,
         "wrap_sha256": sha256_file(wrap_bin_out),
+        "harness_commit": harness_commit,
+        "harness_dirty": harness_dirty,
+        "rattle_sha256": rattle_prov["rattle_sha256"],
+        "rattle_is_known_release": rattle_prov["rattle_is_known_release"],
+        "stdlib_rti_sha256": rattle_prov["stdlib_rti_sha256"],
         "binaries": binaries,
         "ref_compare": ref_compare,
         "compile_rows": compile_rows,
@@ -311,14 +324,26 @@ def main():
     p.add_argument("--staging-dir", type=Path, default=None)
     p.add_argument("--ref-bin", type=Path, default=None, help="Optional reference bin/ dir for SHA-256 comparison")
     p.add_argument("--rattle-root", type=Path, default=rb.DEFAULT_RATTLE_ROOT)
+    p.add_argument("--allow-custom-rattle", action="store_true", help="Allow a Rattle binary whose SHA-256 differs from release rattle-3237c1496")
     args = p.parse_args()
+
+    if args.cpu < 0:
+        raise SystemExit(f"--cpu must be >= 0, got {args.cpu}.")
+    if hasattr(os, "sched_getaffinity"):
+        allowed_cpus = os.sched_getaffinity(0)
+        if args.cpu not in allowed_cpus:
+            raise SystemExit(f"--cpu {args.cpu} is not in available CPUs {sorted(allowed_cpus)}.")
 
     base_env = rb.env_with_toolchains()
     manifest_path = Path(args.manifest)
 
     if args.mode == "build":
         ensure_unprotected_output(manifest_path, REPO_ROOT)
-        build_all_once(base_env, manifest_path, args.staging_dir, args.ref_bin, args.rattle_root)
+        if manifest_path.exists():
+            raise SystemExit(
+                f"Manifest file already exists: {manifest_path}. Refusing to overwrite existing manifest."
+            )
+        build_all_once(base_env, manifest_path, args.staging_dir, args.ref_bin, args.rattle_root, allow_custom_rattle=args.allow_custom_rattle)
         return
 
     out_dir = ensure_unprotected_output(Path(args.out_dir), REPO_ROOT)
@@ -336,7 +361,30 @@ def main():
     protocol = json.loads(Path(args.protocol).read_text(encoding="utf-8"))
     gate_cfg = protocol["stability_gate"]
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    wrap_bin = Path(manifest["wrap_bin"])
+    work_dir = Path(manifest["work_dir"]).resolve()
+    wrap_bin = Path(manifest["wrap_bin"]).resolve()
+    if work_dir not in wrap_bin.parents:
+        raise SystemExit(
+            f"Refusing manifest wrap_bin outside work_dir ({work_dir}): {wrap_bin}"
+        )
+    expected_wrap_sha = manifest.get("wrap_sha256")
+    if not expected_wrap_sha or not wrap_bin.is_file() or sha256_file(wrap_bin) != expected_wrap_sha:
+        raise SystemExit(
+            f"Manifest wrap_bin SHA-256 mismatch or missing file: {wrap_bin}"
+        )
+    for wname, wentry in manifest.get("binaries", {}).items():
+        bin_hashes = wentry.get("sha256", {}) if isinstance(wentry, dict) else {}
+        for lang, bpath_str in wentry.get("langs", {}).items():
+            bpath = Path(bpath_str).resolve()
+            if work_dir not in bpath.parents:
+                raise SystemExit(
+                    f"Refusing manifest binary outside work_dir ({work_dir}) for {wname}/{lang}: {bpath}"
+                )
+            exp_sha = bin_hashes.get(lang)
+            if not exp_sha or not bpath.is_file() or sha256_file(bpath) != exp_sha:
+                raise SystemExit(
+                    f"Manifest binary SHA-256 mismatch or missing file for {wname}/{lang}: {bpath}"
+                )
     wrapper_link = manifest.get("wrapper_link_mode", "unknown")
     win_csv = Path(args.win_csv)
     wsl_csv = Path(args.wsl_csv)
@@ -367,6 +415,14 @@ def main():
         )
         env_json["rss_floor_kb"] = rss_floor_kb
         env_json["validation_schema_version"] = 2
+        harness_commit, harness_dirty = rb._harness_git_info(REPO_ROOT)
+        env_json["harness_commit"] = harness_commit
+        env_json["harness_dirty"] = harness_dirty
+        env_json["build_harness_commit"] = manifest.get("harness_commit", "unavailable")
+        env_json["build_harness_dirty"] = manifest.get("harness_dirty")
+        env_json["rattle_sha256"] = manifest.get("rattle_sha256", "unavailable")
+        env_json["rattle_is_known_release"] = manifest.get("rattle_is_known_release")
+        env_json["stdlib_rti_sha256"] = manifest.get("stdlib_rti_sha256", {})
         env_json["runner_args"] = {
             "reps": n_reps,
             "warmups": n_warmups,

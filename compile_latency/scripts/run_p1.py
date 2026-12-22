@@ -43,8 +43,95 @@ import gen_source as gs  # noqa: E402
 REPO_ROOT = HERE.parent.parent
 DEFAULT_RATTLE_ROOT = Path.home() / "rattle-isolated" / "rattle" / "rattle"
 DEFAULT_MEASURE_RSS_SRC = REPO_ROOT / "scripts" / "measure_rss.c"
-DEFAULT_SCRATCH = Path(tempfile.gettempdir()) / "rattlebench_p1_compile"
+DEFAULT_SCRATCH: Path | None = None
 DEFAULT_LOCK = REPO_ROOT / "runs" / "MEASUREMENT_LOCK"
+KNOWN_RATTLE_SHA256 = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
+RATTLE_STDLIB_CRATES = ("core", "os", "access", "heap", "global", "alloc", "std")
+
+
+def _redact_home(text: str) -> str:
+    home = str(Path.home())
+    if home and len(home) > 1:
+        text = text.replace(home, "~")
+    return text
+
+
+def validate_scratch_dir(path: Path) -> Path:
+    """Validate a user-supplied scratch parent on POSIX (no symlinks, foreign owner, or group/world write)."""
+    import stat as _stat
+
+    if path.is_symlink():
+        raise ValueError(f"Refusing symlinked --scratch-dir: {path}")
+    if path.exists():
+        if not path.is_dir():
+            raise ValueError(f"--scratch-dir exists and is not a directory: {path}")
+        if os.name == "posix":
+            st = os.lstat(path)
+            if _stat.S_ISLNK(st.st_mode):
+                raise ValueError(f"Refusing symlinked --scratch-dir: {path}")
+            if st.st_uid != os.getuid():
+                raise ValueError(
+                    f"Refusing --scratch-dir owned by uid {st.st_uid} (expected {os.getuid()}): {path}"
+                )
+            if st.st_mode & 0o022:
+                raise ValueError(
+                    f"Refusing group- or world-writable --scratch-dir (mode {oct(st.st_mode & 0o777)}): {path}"
+                )
+    else:
+        path.mkdir(parents=True, mode=0o700, exist_ok=True)
+    return path.resolve()
+
+
+def _harness_git_info(repo_root: Path) -> tuple[str, bool | None]:
+    try:
+        commit = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        dirty = bool(
+            subprocess.check_output(
+                ["git", "-C", str(repo_root), "status", "--porcelain"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+            ).strip()
+        )
+        return commit, dirty
+    except Exception:
+        return "unavailable", None
+
+
+def verify_rattle_provenance(rattle_root: Path, allow_custom: bool) -> dict:
+    rattle_bin = rattle_root / "build" / "rattle"
+    if not rattle_bin.is_file():
+        raise SystemExit(f"Rattle binary not found: {rattle_bin}")
+    rattle_sha = sha256_file(rattle_bin)
+    is_known = rattle_sha == KNOWN_RATTLE_SHA256
+    if not is_known and not allow_custom:
+        raise SystemExit(
+            f"Rattle binary SHA-256 ({rattle_sha}) does not match pinned release "
+            f"({KNOWN_RATTLE_SHA256}). Refusing unverified binary; pass --allow-custom-rattle "
+            "to run and record it as custom."
+        )
+    rti_hashes = {}
+    missing_rtis = []
+    for crate in RATTLE_STDLIB_CRATES:
+        rti = rattle_root / "bazel-bin" / "library" / crate / f"{crate}.rti"
+        if not rti.is_file():
+            missing_rtis.append(str(rti))
+        else:
+            rti_hashes[crate] = sha256_file(rti)
+    if missing_rtis:
+        raise SystemExit(
+            "Missing Rattle stdlib .rti file(s):\n  "
+            + "\n  ".join(missing_rtis)
+            + "\nBuild the stdlib first with Bazel (see REPRODUCIBILITY.md)."
+        )
+    return {
+        "rattle_sha256": rattle_sha,
+        "rattle_is_known_release": is_known,
+        "stdlib_rti_sha256": rti_hashes,
+    }
 
 ALL_MODES = [
     ("rust", "rustc_debug_g"),
@@ -385,8 +472,8 @@ def save_failed_evidence(
         "label": label,
         "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "error_type": type(error).__name__,
-        "error": str(error),
-        "traceback": "".join(traceback.format_exception(type(error), error, error.__traceback__)),
+        "error": _redact_home(str(error)),
+        "traceback": _redact_home("".join(traceback.format_exception(type(error), error, error.__traceback__))),
         "completed_rows": completed_rows,
         "expected_rows": expected_rows,
         "lock_meta": lock_meta,
@@ -1220,8 +1307,9 @@ def main():
     ap.add_argument("--modes", default=None, help="Optional comma-separated subset of modes")
     ap.add_argument("--include-watch", action="store_true", help="Also benchmark rattle --watch body edit")
     ap.add_argument("--rattle-root", type=Path, default=DEFAULT_RATTLE_ROOT)
+    ap.add_argument("--allow-custom-rattle", action="store_true", help="Allow a Rattle binary whose SHA-256 differs from release rattle-3237c1496")
     ap.add_argument("--measure-rss-src", type=Path, default=DEFAULT_MEASURE_RSS_SRC)
-    ap.add_argument("--scratch-dir", type=Path, default=DEFAULT_SCRATCH)
+    ap.add_argument("--scratch-dir", type=Path, default=DEFAULT_SCRATCH, help="Optional private scratch parent (default: new private mkdtemp directory)")
     ap.add_argument("--out-dir", type=Path, required=True, help="New non-existing output directory for CSV/JSON results")
     ap.add_argument("--wait-lock", type=str, default=str(DEFAULT_LOCK), help="Atomic exclusive lock file path (empty disables locking; disallowed for --label official)")
     ap.add_argument("--lock-timeout", type=float, default=None, help="Optional max seconds to wait for the measurement lock")
@@ -1301,13 +1389,24 @@ def main():
         ensure_new_output_dir(out_dir)
         out_dir.parent.mkdir(parents=True, exist_ok=True)
         stage_out = Path(tempfile.mkdtemp(prefix=f".{out_dir.name}.stage_", dir=str(out_dir.parent)))
-        args.scratch_dir.mkdir(parents=True, exist_ok=True)
-        run_scratch = Path(tempfile.mkdtemp(
-            prefix=f"run_{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d_%H%M%S_%f')}_",
-            dir=args.scratch_dir,
-        ))
+        if args.scratch_dir is not None:
+            safe_scratch = validate_scratch_dir(args.scratch_dir)
+            run_scratch = Path(tempfile.mkdtemp(
+                prefix=f"run_{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d_%H%M%S_%f')}_",
+                dir=str(safe_scratch),
+            ))
+        else:
+            run_scratch = Path(tempfile.mkdtemp(prefix="rattlebench_p1_"))
         print(f"[scratch] using {run_scratch}", flush=True)
         print(f"[stage] outputs staged in {stage_out} -> {out_dir}", flush=True)
+
+        uses_rattle = any(t == "rattle" for t, _ in selected_modes)
+        rattle_prov = (
+            verify_rattle_provenance(args.rattle_root, allow_custom=args.allow_custom_rattle)
+            if uses_rattle
+            else {"rattle_sha256": "unused", "rattle_is_known_release": None, "stdlib_rti_sha256": {}}
+        )
+        harness_commit, harness_dirty = _harness_git_info(REPO_ROOT)
 
         wrap_bin = ensure_measure_rss(run_scratch, args.measure_rss_src)
 
@@ -1317,9 +1416,14 @@ def main():
         meta_out = {
             "label": args.label,
             "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "harness_commit": harness_commit,
+            "harness_dirty": harness_dirty,
             "rustc_version": rustc_ver,
             "cargo_version": cargo_ver,
             "rattle_bin": str(args.rattle_root / "build" / "rattle"),
+            "rattle_sha256": rattle_prov["rattle_sha256"],
+            "rattle_is_known_release": rattle_prov["rattle_is_known_release"],
+            "stdlib_rti_sha256": rattle_prov["stdlib_rti_sha256"],
             "rustc_parallel_frontend": "unavailable on stable 1.100.1 (-Z threads is nightly-only)",
             "rustc_default_cgu": "16 (non-incremental) / 256 (incremental dev); overridden explicitly via -C codegen-units=<cores>",
             "rattle_threads_default": "available_parallelism(); overridden explicitly via --threads <cores>",

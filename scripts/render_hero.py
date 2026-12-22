@@ -99,7 +99,8 @@ def extract_metadata(summary: dict[str, Any]) -> dict[str, Any]:
     max_fp_rel_err = 0.0
     for wk_name in core_workloads:
         wk_val = validation[wk_name]
-        assert wk_val.get("ok") is True, f"Workload {wk_name} failed validation!"
+        if wk_val.get("ok") is not True:
+            raise ValueError(f"Workload {wk_name} failed validation!")
         details = wk_val["details"]
         has_fp_metric = any(
             isinstance(d, dict) and ("frob_rel_err" in d or "trace_rel_err" in d)
@@ -287,10 +288,8 @@ def build_html_wrapper(svg_text: str) -> str:
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';">
 <title>RattleBench: Overall Performance Index</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   html, body {{ width: {CANVAS_W}px; height: {CANVAS_H}px; background: #FFFFFF; overflow: hidden; -webkit-font-smoothing: antialiased; }}

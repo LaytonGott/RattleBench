@@ -6,7 +6,17 @@ import os
 import tempfile
 from pathlib import Path
 
-PROTECTED_TREES = ("results", "archive", "validation")
+PROTECTED_TREES = (
+    "results",
+    "archive",
+    "validation",
+    "compile_latency",
+    "charts",
+    "workloads",
+    "extras",
+    "scripts",
+    "tests",
+)
 
 
 def is_within(path: Path, parent: Path) -> bool:
